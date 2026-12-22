@@ -19,6 +19,8 @@ env:
 jobs:
   opl:
     name: OPL fork (${{ matrix.variant }})
+    # [WII] Not in this fork: the PS2's side is hacan359's, unchanged.
+    if: github.repository == 'hacan359/xerabora'
     runs-on: ubuntu-latest
     container: ghcr.io/ps2homebrew/ps2homebrew:main
     strategy:
@@ -227,7 +229,8 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [opl, client-linux, client-linux-arm64, client-windows, client-macos, client-android]
+    # [WII] Without opl and client-android: only the client is released here.
+    needs: [client-linux, client-linux-arm64, client-windows, client-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -240,38 +243,17 @@ jobs:
         run: |
           set -e
           mkdir out
-          cp dist/OPL-RA.ELF/OPL-RA.ELF out/
-          cp dist/OPL-RA-debug.ELF/OPL-RA-debug.ELF out/
           cp dist/xerabora-windows-x86_64/xerabora.exe out/
           cp dist/xerabora-linux-x86_64/xerabora out/xerabora-linux-x86_64
           cp dist/xerabora-linux-aarch64/xerabora out/xerabora-linux-aarch64
-          cp dist/xerabora-macos/xerabora-macos out/
-          if [ -f dist/xerabora-android/xerabora-android.apk ]; then
-            cp dist/xerabora-android/xerabora-android.apk out/
-          else
-            echo "::warning::no signed Android APK (ANDROID_* secrets missing); the release goes out without it"
-          fi
+          # [WII] Zipped, so that it can still be run after a download.
+          cp dist/xerabora-macos/xerabora-macos xerabora
+          chmod +x xerabora
+          zip -q out/xerabora-macos.zip xerabora
           cd out && sha256sum * > SHA256SUMS
 
-      # The release text is the annotated tag's message, written by hand
-      # before tagging; the commit list is not a description. A tag with
-      # no message falls back to GitHub's generated notes.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          path: src
-      - name: Release notes from the tag message
-        id: notes
-        run: |
-          set -e
-          cd src
-          git fetch origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}" --force
-          git for-each-ref "refs/tags/${GITHUB_REF_NAME}" --format='%(contents)' > ../release_notes.md
-          if [ -s ../release_notes.md ]; then echo "from_tag=true" >> "$GITHUB_OUTPUT"; else echo "from_tag=false" >> "$GITHUB_OUTPUT"; fi
-
+      # [WII] The release is written on GitHub's page, which makes the tag that
+      # starts this; the files are added to it and its text stays.
       - uses: softprops/action-gh-release@v2
         with:
           files: out/*
-          body_path: ${{ steps.notes.outputs.from_tag == 'true' && 'release_notes.md' || '' }}
-          generate_release_notes: ${{ steps.notes.outputs.from_tag != 'true' }}
-          prerelease: ${{ contains(github.ref_name, '-') }}

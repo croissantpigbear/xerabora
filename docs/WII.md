@@ -14,8 +14,10 @@ Nintendont.
 ## What you need
 
 - A Wii that runs homebrew, on your network.
-- **USB Loader GX RA**, a build of USB Loader GX with the console's half
-  inside. Copy its `boot.dol`, `icon.png` and `meta.xml` into
+- **[USB Loader GX RA](https://github.com/croissantpigbear/usbloadergx-ra)**, a
+  build of USB Loader GX with the console's half inside.
+  [Retro Shelf](https://github.com/croissantpigbear/retro-shelf) puts it on the
+  SD card. By hand: copy its `boot.dol`, `icon.png` and `meta.xml` into
   `apps/usbloader_gx` on the SD card, over the files there. Do not replace
   the folder: it holds your settings and covers.
 - Your games on the USB drive, as USB Loader GX has them.
@@ -23,9 +25,16 @@ Nintendont.
 
 ## Setup
 
-1. Build the client: `git submodule update --init third_party/rcheevos`,
-   then `make -C client` (macOS: Xcode's command-line tools; Linux: libcurl's
-   development files). Start `client/xerabora`.
+1. Download the client from this fork's
+   [Releases](https://github.com/croissantpigbear/xerabora/releases) and start it:
+   - **Mac** (`xerabora-macos.zip`): unzip it, then in Terminal
+     `xattr -d com.apple.quarantine ~/Downloads/xerabora` once (it is not signed
+     by Apple) and `~/Downloads/xerabora` to start it.
+   - **Windows** (`xerabora.exe`): if Windows warns, press More info, Run anyway.
+     Let it through the firewall when asked. Not tried with a Wii yet.
+   - **Linux**: `chmod +x` the file and run it. Not tried with a Wii yet.
+
+   Its page opens in the browser: <http://127.0.0.1:18280>.
 2. On its page, in SETTINGS, sign in and save your Web API key.
 3. Nothing to do for your games: USB Loader GX RA tells the client which disc it
    starts, and says before the game does when RetroAchievements has no set for
@@ -40,6 +49,17 @@ agent starts about ten seconds into a game.
 
 Ocarina is not needed, and with RetroAchievements on, the loader leaves
 out cheat codes and `gameconfig.txt`.
+
+## Building it yourself
+
+    git clone https://github.com/croissantpigbear/xerabora
+    cd xerabora
+    git submodule update --init third_party/rcheevos
+    make -C client
+    client/xerabora
+
+It needs a C compiler: Xcode's command-line tools on a Mac; on Linux also
+libcurl's development files.
 
 ## When something does not work
 

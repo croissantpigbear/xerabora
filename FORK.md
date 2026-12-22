@@ -30,7 +30,9 @@ their first lines, with `[WII]` or `[new file]`.
 | `client/src/ra.c`, `raweb.c` | `XERABORA_TEST_HOST`, `XERABORA_TEST_WEB` | the tests run against a stand-in server |
 | `client/src/version.h` | `-wii` after the version | so the page, the log and RetroAchievements' server can tell this fork |
 | `client/Makefile` | the new sources; `make wii-data` | Android reads the list of sources from here |
-| `.gitignore`, `.github/workflows/build.yml`, `README.md`, `docs/DEVELOPMENT.md`, `protocol/PROTOCOL.md` | the agent's build output, a test step, notices and links | |
+| `client/ui/src/js/24-settings.js` (and the page made from it) | ABOUT asks for this fork's newest release and links to it | hacan359's newest would be offered as an update, and has no Wii |
+| `.github/workflows/build.yml` | tests the Wii's side; builds and releases the client only | the OPL fork is hacan359's |
+| `.gitignore`, `README.md`, `docs/DEVELOPMENT.md`, `protocol/PROTOCOL.md` | the agent's build output, notices and links | |
 
 Two changes in `watchlist.c` are not for the Wii only: a `{recall}` with
 nothing remembered counts as 0, as rcheevos has it, so a few chains that
@@ -84,7 +86,7 @@ with this fork yet, only the comparison above.
   goes back and forth between their sets.
 - No GameCube games.
 - The page's pictures and texts still speak of the PS2.
-- The Wii has not been tried with the Windows or the Android client.
+- The Wii has not been tried with the Windows, the Linux or the Android client.
 
 ## Taking it back into xeRAbora
 

@@ -255,14 +255,16 @@ function DiagBlock({ diag }) {
 /* ABOUT: the version this client runs, the newest release on GitHub,
    and where to go with a problem. The release list includes
    prereleases, which /releases/latest leaves out. */
-const REPO = 'https://github.com/hacan359/xerabora';
+/* [WII] This fork's: hacan359's newest release would be offered as an
+   update, and has no Wii. */
+const REPO = 'https://github.com/croissantpigbear/xerabora';
 const latestRelease = signal(null);
 let latestAsked = false;
 
 function askLatest() {
   if (latestAsked) return;
   latestAsked = true;
-  fetch('https://api.github.com/repos/hacan359/xerabora/releases?per_page=1')
+  fetch('https://api.github.com/repos/croissantpigbear/xerabora/releases?per_page=1')
     .then(r => r.json())
     .then(list => { if (Array.isArray(list) && list[0]) latestRelease.value = list[0]; })
     .catch(() => { latestAsked = false; });
@@ -281,11 +283,10 @@ function AboutBlock() {
       : t('this is the latest release')}</div>`}
     <div class="note">${t('something does not work? Read the guide first, then open an issue with the debug build\'s logs.')}</div>
     <div class="links">
-      <a href=${REPO + '/blob/main/docs/TROUBLESHOOTING.md'} target="_blank" rel="noopener">${t('BEFORE YOU REPORT')}</a>
+      <a href=${REPO + '/blob/main/docs/WII.md'} target="_blank" rel="noopener">${t('BEFORE YOU REPORT')}</a>
       <a href=${REPO + '/issues'} target="_blank" rel="noopener">${t('ISSUES')}</a>
-      <a href="https://discord.gg/JZVNPF7cS2" target="_blank" rel="noopener">DISCORD</a>
       <a href=${REPO + '/releases'} target="_blank" rel="noopener">${t('RELEASES')}</a>
-      <a href="https://hacan359.github.io/xerabora/" target="_blank" rel="noopener">${t('PROJECT PAGE')}</a>
+      <a href="https://github.com/hacan359/xerabora" target="_blank" rel="noopener">HACAN359'S XERABORA (PS2)</a>
     </div>
     <div class="note">${t('Built on Open PS2 Loader, rcheevos and ps2sdk. The Android app by MrRexD. The PC client is MIT; the OPL fork keeps OPL\'s AFL 3.0.')}</div>
   <//>`;
