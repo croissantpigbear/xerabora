@@ -69,7 +69,8 @@ RC_SRC := \
 SRC := src/main.c src/badge_data.c src/config.c src/console.c src/diag.c src/discord.c src/follow.c src/games.c src/hardcore.c \
        src/log.c \
        src/patch_data.c src/patches.c src/platform.c src/ra.c src/raweb.c src/snapshot.c src/sound.c \
-       src/sounds_data.c src/udpfs.c src/ui_page.c src/watchlist.c src/webui.c
+       src/sounds_data.c src/udpfs.c src/ui_page.c src/watchlist.c src/webui.c \
+       src/wii_data.c
 
 all: xerabora
 
@@ -120,7 +121,14 @@ macos: xerabora-macos
 xerabora-macos: $(SRC) src/http_curl.c $(RC_SRC) $(HDRS)
 	$(CC) $(CFLAGS) -arch arm64 -arch x86_64 -o $@ $(filter %.c,$^) -lcurl -lm
 
+# [WII] The agent the client sends to a Wii (wii/agent), built and put into
+# src/wii_data.c. That file is committed, so only a change to the agent
+# needs this, and powerpc-linux-gnu-gcc.
+wii-data:
+	$(MAKE) -C ../wii/agent
+	python3 tools/embed-wii.py
+
 clean:
 	rm -f xerabora xerabora.exe xerabora_res.o xerabora-macos
 
-.PHONY: all windows macos clean
+.PHONY: all windows macos clean wii-data

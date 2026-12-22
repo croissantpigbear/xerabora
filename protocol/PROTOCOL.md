@@ -1,5 +1,7 @@
 # Wire protocol
 
+*In this fork: a Wii speaks another one, [`WII.md`](WII.md).*
+
 The protocol between a console-side agent and the PC client. It carries
 two things: a request/response exchange that identifies the running game
 and hands the console a watch list, and a one-way stream of memory

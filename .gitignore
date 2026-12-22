@@ -30,3 +30,10 @@ third_party/raylib-build/
 
 # IDE settings
 .idea/
+
+# [WII] The Wii agent's build output
+wii/**/*.elf
+wii/**/*.bin
+wii/agent/test/host
+wii/agent/test/watch
+__pycache__/
