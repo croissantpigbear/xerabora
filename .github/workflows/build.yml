@@ -131,7 +131,9 @@ jobs:
 
   client-macos:
     name: PC client (macOS, universal)
-    runs-on: macos-15
+    # [WII] An Intel one: it builds both slices too, and the arm64 machines
+    # (macos-15) were out of capacity for a new repository.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,6 +150,9 @@ jobs:
             { echo '### macOS build failed'; echo '```'; tail -80 build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          # Apple silicon runs nothing unsigned; "-" is no identity, only a seal.
+          codesign --force --sign - xerabora-macos
+          codesign --verify --all-architectures --verbose xerabora-macos
           ./xerabora-macos --help
 
       # Both slices present, the page server answers, and the browser
