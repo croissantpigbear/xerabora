@@ -48,7 +48,7 @@ client, and how releases are signed, is in
 | `--dry-run` | Logs unlocks and leaderboard entries instead of sending them. |
 | `--test-unlock` | Sends the console an unlock notice every 20 s, for runs on the bench. |
 | `--survey HASH` | Loads the set of this image hash, prints what its watch list needs with no limit, and exits. |
-| `--survey-console N` | The same for every game of console N (PS2 is 21) with at least `--min-ach` achievements, one line each. |
+| `--survey-console N` | The same for every game of console N (PS2 is 21) with at least `--min-ach` achievements, one line each. *This fork:* the last columns are the chains kept, the achievements that cannot unlock, how many work because theirs go first, and the reasons. |
 | `--min-ach N` | The floor for `--survey-console`, 60 by default. |
 | `--badge FILE` | Sends an 8 KB 64x64 PSMCT16 badge to the console; the experiment in `PROTOCOL.md`. |
 | `--window` | Opens the client in its own window; only in a `make windows-gui` build. |

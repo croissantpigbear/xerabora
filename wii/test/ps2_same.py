@@ -6,16 +6,9 @@ the PS2's agent asks (RAQ1, RAG1), and must answer with the same bytes.
     ps2_same.py STOCK_XERABORA [SETS]"""
 import json, os, random, signal, socket, subprocess, sys, tempfile, time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OURS = os.path.join(HERE, "..", "..", "client", "xerabora")
-HASH = "0123456789abcdef0123456789abcdef"
+from ps2_env import HASH, HERE, OURS, ask, free_port
+
 SIZES = ["0xH", "0x ", "0xX", "0xW", "0xM", "0xN", "0xT", "0xL", "0xU", "0xK", "0xI", "0xG"]
-
-
-def free_port(kind):
-    s = socket.socket(socket.AF_INET, kind); s.bind(("127.0.0.1", 0))
-    n = s.getsockname()[1]; s.close()
-    return n
 
 
 def condition(r):
@@ -36,19 +29,6 @@ def condition(r):
 def sets(seed):
     r = random.Random(seed)
     return [[i + 1, f"Generated {i + 1}", "_".join(condition(r) for _ in range(r.randint(1, 4)))] for i in range(r.randint(5, 150))]
-
-
-def ask(sock, port, text):
-    for _ in range(40):
-        sock.sendto(text.encode(), ("127.0.0.1", port))
-        try:
-            got = sock.recv(4096)
-        except socket.timeout:
-            continue
-        if not got.startswith(b"RAA1 WAIT"):
-            return got
-        time.sleep(0.1)
-    raise SystemExit("no answer from the client")
 
 
 def answer(client, ours, port_web, tmp):

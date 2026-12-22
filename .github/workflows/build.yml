@@ -74,6 +74,10 @@ jobs:
       - name: Wii end to end
         run: python3 wii/test/run.py
 
+      # [PS2] A stand-in PS2 with sets that do not fit.
+      - name: PS2 sets that do not fit
+        run: python3 wii/test/ps2_full.py
+
       - name: Check the binary runs on any x86-64 CPU
         working-directory: client
         run: |

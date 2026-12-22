@@ -20,11 +20,14 @@
       arithmetic on constants alone is a constant       const_operand
     - lookups go through a hash table, not a scan: Mario Kart Wii's list
       took 15 seconds                                   pmap_...
+    - [PS2] when a PS2 set has more chains than fit, the achievements'
+      go first if that lets more of them unlock         build_nodes_ps2
     - each achievement that cannot unlock keeps its reason
                                                         WHY, watchlist_unreadable
 
-  The list a PS2 gets is the same, byte for byte: wii/test/ps2_same.py
-  compares it with a stock client's.
+  The list a PS2 gets is the same, byte for byte, but for sets that do not fit:
+  wii/test/ps2_same.py compares it with a stock client's, and
+  wii/test/ps2_full.py tries sets that do not fit.
 */
 #include "watchlist.h"
 #include "wii_data.h"       /* [WII] wii_agent_prev */
@@ -928,6 +931,61 @@ static void mark_trigger(const rc_trigger_t *t, struct pmap *map)
     mark_condsets(t->alternative, 1, map);
 }
 
+/* [PS2] A memref and all that it is worked out from. */
+static void mark_deep(const rc_memref_t *m, struct pmap *map)
+{
+    const rc_modified_memref_t *mm = (const rc_modified_memref_t *)m;
+    const rc_operand_t *op[2];
+    int i;
+
+    if (m == NULL || pmap_get(map, m) == 1)
+        return;
+    pmap_put(map, m, 1);
+    if (m->value.memref_type != RC_MEMREF_TYPE_MODIFIED_MEMREF)
+        return;
+    op[0] = &mm->parent;
+    op[1] = &mm->modifier;
+    for (i = 0; i < 2; i++) {
+        if (rc_operand_is_memref(op[i]))
+            mark_deep(op[i]->value.memref, map);
+        else
+            mark_deep(recall_memref(op[i]), map);
+    }
+}
+
+/* [PS2] What the achievements read, unlocked ones too: the console keeps its
+   list from one session to the next, so it must not depend on what has been
+   unlocked since. */
+static void mark_achievements(rc_client_t *client, struct pmap *map)
+{
+    rc_client_subset_info_t *subset;
+
+    for (subset = client->game->subsets; subset != NULL; subset = subset->next) {
+        rc_client_achievement_info_t *a = subset->achievements;
+        rc_client_achievement_info_t *a_end = a + subset->public_.num_achievements;
+
+        for (; a < a_end; a++) {
+            const rc_condset_t *cs;
+            int pass;
+
+            if (a->trigger == NULL)
+                continue;
+            for (pass = 0; pass < 2; pass++)
+                for (cs = pass == 0 ? a->trigger->requirement : a->trigger->alternative; cs != NULL;
+                     cs = pass == 0 ? NULL : cs->next) {
+                    const rc_condition_t *c;
+
+                    for (c = cs->conditions; c != NULL; c = c->next) {
+                        if (rc_operand_is_memref(&c->operand1))
+                            mark_deep(c->operand1.value.memref, map);
+                        if (rc_operand_is_memref(&c->operand2))
+                            mark_deep(c->operand2.value.memref, map);
+                    }
+                }
+        }
+    }
+}
+
 /* [WII] What memref_needed() says yes to, all at once: what achievements
    still to unlock and leaderboards read. */
 static void mark_needed(rc_client_t *client, struct pmap *map)
@@ -956,8 +1014,11 @@ static void mark_needed(rc_client_t *client, struct pmap *map)
 }
 
 /* Every pointer chain in the set, in dependency order: the chains
-   without {recall} first, then the chains through it. */
-static void build_nodes(rc_client_t *client)
+   without {recall} first, then the chains through it.
+   [PS2] With achievements_first, what the achievements read comes before
+   leaderboards and rich presence: see build_nodes_ps2(). Returns whether
+   some chain found no room. */
+static int build_nodes(rc_client_t *client, int achievements_first)
 {
     rc_memrefs_t *pool = client->game->runtime.memrefs;
     rc_modified_memref_list_t *ml;
@@ -972,12 +1033,20 @@ static void build_nodes(rc_client_t *client)
     g_node_cap = client->game->public_.console_id == RC_CONSOLE_PLAYSTATION ? RA_NODE_MAX_PS1
                : client->game->public_.console_id == RC_CONSOLE_WII ? RA_NODE_MAX_WII
                : RA_NODE_MAX;
+    if (achievements_first) {
+        int room = (RA_SNAP_MAX_BYTES - g_bytes) / RA_NODE_PAIR_BYTES;
+
+        /* One fewer than would fit. The client tells an old list on the
+           console from this one by the size of a snapshot, and with every
+           place taken both would have the same. */
+        g_node_cap = g_node_cap < room ? g_node_cap - 1 : room - 1;
+    }
 
     /* [WII] What achievements still to unlock and leaderboards read comes
        first, so that when the console's room runs out it is rich
-       presence and finished achievements that go without. For a Wii only:
-       elsewhere every chain counts as needed, which is the order of the
-       pool, as ever. */
+       presence and finished achievements that go without. Elsewhere every
+       chain counts as needed, which is the order of the pool, as ever,
+       unless achievements_first. */
     {
         size_t total = 0, at;
         unsigned char *needed;
@@ -989,13 +1058,16 @@ static void build_nodes(rc_client_t *client)
             static struct pmap used;   /* what achievements and leaderboards read */
 
             pmap_clear(&used);
-            mark_needed(client, &used);
+            if (achievements_first)
+                mark_achievements(client, &used);
+            else
+                mark_needed(client, &used);
             at = 0;
             for (ml = &pool->modified_memrefs; ml != NULL; ml = ml->next) {
                 uint16_t k;
 
                 for (k = 0; k < ml->count; k++, at++)
-                    needed[at] = !g_be || pmap_get(&used, &ml->items[k].memref) != -1;
+                    needed[at] = (!g_be && !achievements_first) || pmap_get(&used, &ml->items[k].memref) != -1;
             }
         }
         for (pass = 0; pass < 4; pass++) {
@@ -1024,6 +1096,7 @@ static void build_nodes(rc_client_t *client)
        the whole set would be refused, which would cost the game its
        telemetry as well, so the chains go and the direct reads stay. */
     if (g_bytes + g_node_count * RA_NODE_PAIR_BYTES > (g_be ? VALUES_CAP : RA_SNAP_MAX_BYTES)) {
+        g_node_full = 1;
         log_warn("%d pointer chains do not fit in a snapshot with %d bytes of direct reads; dropping them",
                  g_node_count, g_bytes);
         g_node_count = 0;
@@ -1033,6 +1106,7 @@ static void build_nodes(rc_client_t *client)
     if (g_node_count > 0)
         log_info("%d pointer chain%s the console resolves every frame",
                  g_node_count, g_node_count == 1 ? "" : "s");
+    return g_node_full;
 }
 
 /* An achievement is unsupported when it reads through a chain that did
@@ -1065,6 +1139,66 @@ static int memref_unsupported(const rc_memref_t *m)
         return 1;
 
     return 0;
+}
+
+/* [PS2] How many achievements read a chain that is not there. */
+static int achievements_missing(rc_client_t *client)
+{
+    rc_client_subset_info_t *subset;
+    int n = 0;
+
+    for (subset = client->game->subsets; subset != NULL; subset = subset->next) {
+        rc_client_achievement_info_t *a = subset->achievements;
+        rc_client_achievement_info_t *a_end = a + subset->public_.num_achievements;
+
+        for (; a < a_end; a++) {
+            const rc_condset_t *cs;
+            int pass, bad = 0;
+
+            if (a->trigger == NULL)
+                continue;
+            for (pass = 0; pass < 2 && !bad; pass++)
+                for (cs = pass == 0 ? a->trigger->requirement : a->trigger->alternative; cs != NULL && !bad;
+                     cs = pass == 0 ? NULL : cs->next) {
+                    const rc_condition_t *c;
+
+                    for (c = cs->conditions; c != NULL && !bad; c = c->next)
+                        bad = (rc_operand_is_memref(&c->operand1) && memref_unsupported(c->operand1.value.memref)) ||
+                              (rc_operand_is_memref(&c->operand2) && memref_unsupported(c->operand2.value.memref));
+                }
+            n += bad;
+        }
+    }
+    return n;
+}
+
+/* [PS2] The nodes for a PS2 or PS1 game. rcheevos reads a set in as
+   achievements, leaderboards, rich presence, so where not all chains fit it
+   is mostly the right ones that go without. Not always:
+     - chains through {recall} come after all others, rich presence's too;
+     - a subset's achievements come after the core set's leaderboards;
+     - when a snapshot would be too long, all chains go.
+   Then the achievements' chains go first, as many as fit, if that makes more
+   of them work. In every other case the list stays as it always was, byte
+   for byte, and with it the one that the console has stored. */
+static int g_ps2_gained = 0;    /* achievements that work through it, for the survey */
+
+static void build_nodes_ps2(rc_client_t *client)
+{
+    int before, after;
+
+    g_ps2_gained = 0;
+    if (!build_nodes(client, 0) || (before = achievements_missing(client)) == 0)
+        return;
+    build_nodes(client, 1);
+    after = achievements_missing(client);
+    if (after < before) {
+        log_info("the achievements' pointer chains go first: %d more can unlock. Run 'RA: check game support' "
+                 "for this game once, so that the console has the new list", before - after);
+        g_ps2_gained = before - after;
+        return;
+    }
+    build_nodes(client, 0);
 }
 
 static void count_indirect(rc_client_t *client)
@@ -1657,7 +1791,10 @@ int watchlist_build(rc_client_t *client)
     g_bytes = off;
     log_info("watch list: %d addresses, %d bytes per snapshot", n, off);
 
-    build_nodes(client);
+    if (g_be)
+        build_nodes(client, 0);
+    else
+        build_nodes_ps2(client);
     count_indirect(client);
     return 1;
 }
@@ -1971,6 +2108,12 @@ uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_b
 }
 
 /* ---- [WII] For --wii-survey and the log ------------------------------ */
+
+/* [PS2] See build_nodes_ps2(). */
+int watchlist_ps2_gained(void)
+{
+    return g_ps2_gained;
+}
 
 int watchlist_unreadable(unsigned *ids, const char **why, int max)
 {

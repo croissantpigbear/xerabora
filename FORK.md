@@ -11,10 +11,10 @@ port 18194 and the Wii has 46464.
 ## Finding the changes
 
 Every place where a file of xeRAbora's was changed has a comment with
-`[WII]` in it that says what the change does and why. New files say so in
+`[WII]` or `[PS2]` in it that says what the change does and why. New files say so in
 their first lines, with `[WII]` or `[new file]`.
 
-    git grep -n '\[WII\]'                  every change
+    git grep -n '\[WII\]\|\[PS2\]'         every change
     git diff 407b8e7 -- client/src/main.c  one file against the original
 
 ## Files of xeRAbora's that changed
@@ -34,7 +34,16 @@ their first lines, with `[WII]` or `[new file]`.
 | `.github/workflows/build.yml` | tests the Wii's side; builds and releases the client only | the OPL fork is hacan359's |
 | `.gitignore`, `README.md`, `docs/DEVELOPMENT.md`, `protocol/PROTOCOL.md` | the agent's build output, notices and links | |
 
-Two changes in `watchlist.c` are not for the Wii only: a `{recall}` with
+**For the PS2** (`[PS2]` in the code): some sets have more pointer chains than
+the console follows (512, a PS1 game 256). As a rule achievements come first
+already, but not those that go through `{recall}`, nor a subset's, and when a
+snapshot gets too long all chains go. Then the achievements' chains go first, as
+many as fit, if that makes more of them work. The console keeps its list, so the
+client's log asks for "RA: check game support" once for such a game. All other
+lists stay as they were, byte for byte. `--survey-console 21` says how many
+achievements of each game cannot unlock, why, and how many this gains.
+
+Two more changes in `watchlist.c` are not for the Wii only: a `{recall}` with
 nothing remembered counts as 0, as rcheevos has it, so a few chains that
 were refused are followed; and lookups use a hash table.
 
@@ -67,6 +76,7 @@ No console and no account needed; Python 3 and a built client:
                                                 also with 5000 addresses, 2700 chains and a lost connection
     python3 wii/test/ps2_same.py STOCK_XERABORA generated PS2 and PS1 sets: this client and a stock one
                                                 must give the console the same watch list, byte for byte
+    python3 wii/test/ps2_full.py [STOCK_XERABORA] a stand-in PS2, and sets with too many chains
     make -C wii/agent host-test                 the agent's own code under qemu-ppc
     python3 wii/test/disc.py                    the loader saying which disc it starts
     make -C wii/stub host-test                  which agent the stub runs, under qemu-ppc

@@ -52,13 +52,15 @@ if os.environ.get("NODES8"):
 if os.environ.get("SET_FILE"):                 # another set, for ps2_same.py: [[id, title, MemAddr], ...]
     ACH = json.load(open(os.environ["SET_FILE"]))
 SET = {"Success": True, "GameId": 9999, "Title": "Fake Galaxy", "ConsoleId": int(os.environ.get("CONSOLE", "19")),
-       "ImageIconUrl": "http://127.0.0.1/x.png", "RichPresenceGameId": 9999, "RichPresencePatch": "",
+       "ImageIconUrl": "http://127.0.0.1/x.png", "RichPresenceGameId": 9999, "RichPresencePatch": os.environ.get("RICH", ""),
        "Sets": [{"AchievementSetId": 1, "GameId": 9999, "Title": None, "Type": "core",
                  "ImageIconUrl": "http://127.0.0.1/x.png",
                  "Achievements": [{"ID": i, "Title": t, "Description": t, "Flags": 3, "Points": 5,
                                    "MemAddr": m, "Author": "x", "BadgeName": "00001",
                                    "Created": 1, "Modified": 1} for i, t, m in ACH],
                  "Leaderboards": []}]}
+if os.environ.get("SETS"):                     # all sets as they are, for ps2_full.py: a file with SET["Sets"]
+    SET["Sets"] = json.load(open(os.environ["SETS"]))
 
 
 class H(BaseHTTPRequestHandler):
@@ -76,7 +78,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         if path.endswith("API_GetGameList.php"):
-            self.reply([{"ID": 9999, "Title": "Fake Galaxy", "ConsoleID": 19, "NumAchievements": len(ACH)},
+            self.reply([{"ID": 9999, "Title": "Fake Galaxy", "ConsoleID": SET["ConsoleId"], "NumAchievements": len(ACH)},
                         {"ID": 9997, "Title": "Pok\u00e9 Quest | Poke Bouken", "ConsoleID": 19, "NumAchievements": 7},
                         {"ID": 9998, "Title": "Fake Galaxy [Subset - Extra]", "ConsoleID": 19, "NumAchievements": 1}])
         elif path.endswith("API_GetUserCompletionProgress.php"):
@@ -101,7 +103,7 @@ class H(BaseHTTPRequestHandler):
         elif r == "gameid":
             self.reply({"Success": True, "GameID": 9999})
         elif r == "startsession":
-            self.reply({"Success": True, "Unlocks": [], "HardcoreUnlocks": []})
+            self.reply({"Success": True, "Unlocks": [{"ID": int(i), "When": 1} for i in os.environ.get("UNLOCKED", "").split()], "HardcoreUnlocks": []})
         elif r == "awardachievement":
             a = q.get("a", ["?"])[0]
             print(f"UNLOCK {a}", flush=True)

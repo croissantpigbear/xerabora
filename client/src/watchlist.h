@@ -100,6 +100,8 @@ int watchlist_values_cap(void);
 /* The achievements the last build cannot read, and the reason for each
    (static strings). Returns how many; fills at most max. */
 int watchlist_unreadable(unsigned *ids, const char **why, int max);
+/* [PS2] Achievements that work because the achievements' chains went first. */
+int watchlist_ps2_gained(void);
 /* Bytes a Wii agent sends a frame for the last build: entries' values,
    then each node's value. */
 int watchlist_compact_bytes(void);

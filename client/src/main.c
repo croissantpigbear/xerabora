@@ -597,12 +597,18 @@ static int survey_console(rc_client_t *client, unsigned console_id, unsigned min
            n, console_id, min_ach);
     if (n == 8192)
         printf("# the list is capped at 8192 rows; this console may have more\n");
-    printf("# id\tparts\taddresses\tbytes\tchains\tachievements\tscratch\tscratch_ach\tlow\tlow_ach\ttitle\n");
+    printf("# id\tparts\taddresses\tbytes\tchains\tachievements\tscratch\tscratch_ach\tlow\tlow_ach\ttitle"
+           "\tchains_kept\tcannot\tgained\treasons\n");      /* [PS2] the last four */
     fflush(stdout);
 
     for (i = 0; i < n; i++) {
         struct watch_survey s;
         int parts;
+        unsigned bad_ids[512];          /* [PS2] what cannot unlock, and why */
+        const char *why[512];
+        char reasons[600] = "";
+        int bad, k, j;
+        size_t at = 0;
 
         if (rows[i].achievements < min_ach)
             continue;
@@ -622,11 +628,32 @@ static int survey_console(rc_client_t *client, unsigned console_id, unsigned min
             fflush(stdout);
             continue;
         }
+        /* [PS2] The list as the console would get it. Without one the counts
+           below are those of no list. */
+        if (!watchlist_build(client)) {
+            printf("%u\t-\t-\t-\t-\t%u\t-\t-\t-\t-\t%s\t(%s)\n",
+                   rows[i].id, rows[i].achievements, rows[i].title, watchlist_last_error());
+            ra_unload_game(client);
+            fflush(stdout);
+            continue;
+        }
+        bad = watchlist_unreadable(bad_ids, why, 512);
+        for (k = 0; k < bad && k < 512 && at < sizeof(reasons); k++) {
+            int seen = 0, count = 0;
+
+            for (j = 0; j < k; j++)
+                seen |= why[j] == why[k];
+            for (j = k; j < bad && j < 512; j++)
+                count += why[j] == why[k];
+            if (!seen)
+                at += (size_t)snprintf(reasons + at, sizeof(reasons) - at, "%s%s x%d", at ? "; " : "", why[k], count);
+        }
         watchlist_survey(client, &s);
         parts = (s.snapshot + RA_SNAP_CHUNK_BYTES - 1) / RA_SNAP_CHUNK_BYTES;
-        printf("%u\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n",
+        printf("%u\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%s\n",
                rows[i].id, parts, s.entries, s.snapshot, s.chains, s.achievements,
-               s.scratch, s.scratch_ach, s.low, s.low_ach, rows[i].title);
+               s.scratch, s.scratch_ach, s.low, s.low_ach, rows[i].title,
+               watchlist_node_count(), bad, watchlist_ps2_gained(), reasons);
         fflush(stdout);
         done++;
         platform_sleep_ms(250);
