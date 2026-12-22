@@ -931,7 +931,7 @@ static void answer_disc(sock_t sock, const struct sockaddr_in *to, const unsigne
             state = r == 2 ? 1 : 2;
             disc_remember(hash, ra);
             console_remember_game(id, ra);
-            log_info("wii: %s is %s%s", id, label, r == 1 ? ", with parts left out of the image" : "");
+            log_info("wii: %s is %s%s", id, label, r == 1 ? " (without the system update, as USB Loader GX keeps it: normal)" : "");
         } else {
             state = r == 1 ? 6 : r == 0 ? 3 : r == -2 ? 4 : 5;
             /* not asked: what --wii-hash found for a trimmed image stays */
