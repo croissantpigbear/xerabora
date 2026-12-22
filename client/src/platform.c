@@ -265,20 +265,26 @@ void platform_set_nonblocking(sock_t sock)
 #endif
 }
 
-int platform_wait_readable2(sock_t a, sock_t b, int timeout_ms)
+/* [WII] platform_wait_readable2() for a third socket too; the old name
+   calls it with none. */
+int platform_wait_readable3(sock_t a, sock_t b, sock_t c, int timeout_ms)
 {
+    sock_t in[3];
     fd_set set;
     struct timeval tv;
-    sock_t high = a;
-    int r, mask = 0;
+    sock_t high = 0;
+    int i, r, mask = 0;
 
+    in[0] = a;
+    in[1] = b;
+    in[2] = c;
     FD_ZERO(&set);
-    if (a != SOCK_INVALID)
-        FD_SET(a, &set);
-    if (b != SOCK_INVALID) {
-        FD_SET(b, &set);
-        if (b > high)
-            high = b;
+    for (i = 0; i < 3; i++) {
+        if (in[i] == SOCK_INVALID)
+            continue;
+        FD_SET(in[i], &set);
+        if (in[i] > high)
+            high = in[i];
     }
 
     tv.tv_sec = timeout_ms / 1000;
@@ -289,11 +295,15 @@ int platform_wait_readable2(sock_t a, sock_t b, int timeout_ms)
     if (r == 0)
         return 0;
 
-    if (a != SOCK_INVALID && FD_ISSET(a, &set))
-        mask |= 1;
-    if (b != SOCK_INVALID && FD_ISSET(b, &set))
-        mask |= 2;
+    for (i = 0; i < 3; i++)
+        if (in[i] != SOCK_INVALID && FD_ISSET(in[i], &set))
+            mask |= 1 << i;
     return mask;
+}
+
+int platform_wait_readable2(sock_t a, sock_t b, int timeout_ms)
+{
+    return platform_wait_readable3(a, b, SOCK_INVALID, timeout_ms);
 }
 
 const char *platform_sock_error(void)

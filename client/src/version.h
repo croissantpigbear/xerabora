@@ -4,7 +4,8 @@
 #define XERABORA_NAME "xerabora"
 
 #ifndef XERABORA_VERSION
-#define XERABORA_VERSION "2.8.0"
+/* [WII] "-wii": this fork, on the page, in the log and to the RA server. */
+#define XERABORA_VERSION "2.8.0-wii"
 #endif
 
 #if defined(_WIN32)

@@ -64,7 +64,9 @@ static int json_get(struct json *j, const char *endpoint, const char *query)
     if (!raweb_have_credentials())
         return 0;
 
-    snprintf(url, sizeof(url), RAWEB_HOST "%s?z=%s&y=%s%s%s",
+    /* [WII] XERABORA_TEST_WEB: a stand-in server, for wii/test only. */
+    snprintf(url, sizeof(url), "%s%s?z=%s&y=%s%s%s",
+             getenv("XERABORA_TEST_WEB") != NULL ? getenv("XERABORA_TEST_WEB") : RAWEB_HOST,
              endpoint, g_user, g_key, query != NULL ? "&" : "", query != NULL ? query : "");
     snprintf(agent, sizeof(agent), "%s/%s", XERABORA_NAME, XERABORA_VERSION);
 

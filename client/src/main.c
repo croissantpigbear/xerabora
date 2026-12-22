@@ -44,10 +44,17 @@
 #include "watchlist.h"
 #include "patches.h"
 #include "webui.h"
+/* [WII] The Wii as a second console: see wii.h, and FORK.md for every
+   change this fork makes. */
+#include "wii.h"
+#include "wiihash.h"
+#include "achwatch.h"
 
 static void usage(void)
 {
+    /* [WII] The name says it is this fork. */
     printf("xerabora %s - RetroAchievements client for PlayStation 2 hardware\n"
+           "with Wii support (an unofficial fork: see FORK.md)\n"
            "\n"
            "usage: xerabora [options]\n"
            "  --user NAME        RetroAchievements username\n"
@@ -74,6 +81,17 @@ static void usage(void)
            "  --obs DIR          write stream labels and data.json into DIR as things change\n"
            "  --hashes ID        print the image hashes RA knows for a game and exit\n"
            "  --port N           UDP port to listen on (default %d)\n"
+           /* [WII] The Wii's options, and --watch-ach for any console. */
+           "  --wii-port N       UDP port a Wii sends to (default %d; 0: no Wii)\n"
+           "  --wii-hash PATH    hash a Wii disc image (ISO, WBFS), or every one in a\n"
+           "                     folder such as the USB drive's wbfs folder, remember\n"
+           "                     each game ID's hash, and exit\n"
+           "  --wii-survey [IDS] load every Wii set (or the RA game IDs given: 1,2,3),\n"
+           "                     print what of it the Wii can read, and exit\n"
+           "  --wii-watch        for a game that freezes: the Wii says what the game was\n"
+           "                     waiting for\n"
+           "  --watch-ach ID     (or a title, or a word of one) print the achievement's\n"
+           "                     logic, then each change of its state and hit counts\n"
            "  --game SERIAL=HASH remember an image hash for a game serial\n"
            "                     (deprecated: the console sends the hash itself)\n"
            "  --survey HASH      load the set for this image hash, print what its watch\n"
@@ -96,7 +114,7 @@ static void usage(void)
            "your Web API key on its SETTINGS tab. Only the login token is saved.\n"
            "Sounds: connect.wav, disconnect.wav, achievement.wav in the 'sounds'\n"
            "folder next to the saved login replace the built-in ones.\n",
-           XERABORA_VERSION, XERABORA_UI_PORT, XERABORA_DEFAULT_PORT);
+           XERABORA_VERSION, XERABORA_UI_PORT, XERABORA_DEFAULT_PORT, WII_DEFAULT_PORT);
 }
 
 /* Saved token only; nothing is asked unprompted. Most of the client works
@@ -208,6 +226,7 @@ static void link_idle(unsigned long waited_ms)
     if (g_link_silent_ms >= LINK_TIMEOUT_MS) {
         g_link_up = 0;
         log_warn("console connection lost: no packets for %d seconds", LINK_TIMEOUT_MS / 1000);
+        wii_link_lost();    /* [WII] says in the log where the game was */
         webui_set_console(NULL, 0);
         discord_set(NULL);
         sound_play(SOUND_DISCONNECT);
@@ -699,6 +718,10 @@ int main(int argc, char **argv)
 {
     const char *arg_user = NULL, *arg_password = NULL, *arg_survey = NULL;
     unsigned arg_survey_console = 0, arg_min_ach = 60;
+    int arg_wii_survey = 0;             /* [WII] --wii-survey */
+    const char *arg_wii_ids = NULL;
+    int wii_port = WII_DEFAULT_PORT;    /* [WII] the Wii's own port and socket */
+    sock_t wii_sock = SOCK_INVALID;
     int port = XERABORA_DEFAULT_PORT, sounds = 1;
     int ui_port = XERABORA_UI_PORT, ui_wanted = 1;
     sock_t ui = SOCK_INVALID;
@@ -810,6 +833,27 @@ int main(int argc, char **argv)
             if (http_init() != 0)
                 return 1;
             return cmd_recent();
+        /* [WII] The Wii's options. */
+        } else if (strcmp(argv[i], "--wii-port") == 0 && i + 1 < argc) {
+            wii_port = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--wii-watch") == 0) {
+            wii_watch_agent();
+        } else if (strcmp(argv[i], "--wii-survey") == 0) {
+            arg_wii_survey = 1;
+            if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9')
+                arg_wii_ids = argv[++i];
+        } else if (strcmp(argv[i], "--watch-ach") == 0 && i + 1 < argc) {
+            achwatch_set(argv[++i]);
+        } else if (strcmp(argv[i], "--wii-hash") == 0 && i + 1 < argc) {
+            char u[128] = "", t[256] = "", k[128] = "";
+            int web;
+
+            console_load_games();
+            web = http_init() == 0 && config_load_credentials(u, sizeof(u), t, sizeof(t)) &&
+                  config_load_apikey(k, sizeof(k));
+            if (web)
+                raweb_set_credentials(u, k);
+            return wii_hash_path(argv[i + 1], web);
         } else if (strcmp(argv[i], "--hashes") == 0 && i + 1 < argc) {
             if (http_init() != 0)
                 return 1;
@@ -850,6 +894,31 @@ int main(int argc, char **argv)
             return 1;
         }
         i = survey_console(client, arg_survey_console, arg_min_ach);
+        ra_destroy(client);
+        return i;
+    }
+
+    /* [WII] --wii-survey: like --survey-console, for what the Wii's
+       agent can follow. */
+    if (arg_wii_survey) {
+        char u[128] = "", t[256] = "", k[128] = "";
+
+        if (platform_net_init() != 0 || http_init() != 0)
+            return 1;
+        if (!config_load_credentials(u, sizeof(u), t, sizeof(t)) || !config_load_apikey(k, sizeof(k))) {
+            log_error("--wii-survey needs a login and a Web API key (--api-key KEY)");
+            return 1;
+        }
+        raweb_set_credentials(u, k);
+        client = ra_create();
+        if (client == NULL)
+            return 1;
+        if (!login(client, arg_user, arg_password)) {
+            log_error("not signed in; the survey needs the game server");
+            ra_destroy(client);
+            return 1;
+        }
+        i = wii_survey(client, arg_wii_ids);
         ra_destroy(client);
         return i;
     }
@@ -999,6 +1068,7 @@ int main(int argc, char **argv)
     }
 
     console_load_games();
+    wii_init();         /* [WII] what earlier runs learned about games */
 
     sock = socket(AF_INET, SOCK_DGRAM, 0);
     memset(&addr, 0, sizeof(addr));
@@ -1074,6 +1144,24 @@ int main(int argc, char **argv)
     if (sock != SOCK_INVALID)
         log_detail("listening on UDP port %d", port);
 
+    /* [WII] A Wii talks to a port of its own, so that a PS2 agent's
+       packets and a Wii's never meet. Without it the rest works on. */
+    if (wii_port > 0) {
+        struct sockaddr_in waddr = addr;
+
+        waddr.sin_port = htons((unsigned short)wii_port);
+        wii_sock = socket(AF_INET, SOCK_DGRAM, 0);
+        if (wii_sock != SOCK_INVALID && bind(wii_sock, (struct sockaddr *)&waddr, sizeof(waddr)) < 0) {
+            log_warn("UDP port %d is busy: no Wii can be heard (%s)", wii_port, platform_sock_error());
+            sock_close(wii_sock);
+            wii_sock = SOCK_INVALID;
+        }
+        if (wii_sock != SOCK_INVALID) {
+            setsockopt(wii_sock, SOL_SOCKET, SO_RCVBUF, (const char *)&rcvbuf, sizeof(rcvbuf));
+            log_detail("listening for a Wii on UDP port %d", wii_port);
+        }
+    }
+
     while (!g_stop && !webui_quit_requested()) {
         struct sockaddr_in from;
         socklen_t fromlen = sizeof(from);
@@ -1081,6 +1169,8 @@ int main(int argc, char **argv)
         char serial[16];
         const char *hash;
         int n, served, ready, busy, held, wait_ms;
+        int wii;            /* [WII] what wii_serve() made of the packet: WII_... */
+        sock_t heard;       /* [WII] the socket it came on */
 
         /* A set finished loading on the worker: take its outcome. It is
            the running game's set only when the hash matches; a set an
@@ -1154,7 +1244,8 @@ int main(int argc, char **argv)
         held = console_transfer_active();
         if (held)
             wait_ms = 100;
-        ready = platform_wait_readable2(sock, held ? SOCK_INVALID : ui, wait_ms);
+        /* [WII] Waits on the Wii's socket as well (bit 4). */
+        ready = platform_wait_readable3(sock, held ? SOCK_INVALID : ui, held ? SOCK_INVALID : wii_sock, wait_ms);
         if (ready < 0) {
             platform_sleep_ms(1000);
             continue;
@@ -1162,7 +1253,7 @@ int main(int argc, char **argv)
         if (ready & 2) {
             webui_serve(ui, busy ? NULL : client);
             ui = webui_rebind(ui);
-            if (!(ready & 1))
+            if (!(ready & (1 | 4)))
                 continue;
         }
         if (ready == 0) {
@@ -1188,14 +1279,42 @@ int main(int argc, char **argv)
         badge_tick();
         games_tick();
 
-        n = (int)recvfrom(sock, (char *)pkt, sizeof(pkt) - 1, 0, (struct sockaddr *)&from, &fromlen);
+        /* [WII] When both have something, the PS2's goes first this time
+           and the Wii's is still there the next. */
+        heard = (ready & 1) ? sock : wii_sock;
+        n = (int)recvfrom(heard, (char *)pkt, sizeof(pkt) - 1, 0, (struct sockaddr *)&from, &fromlen);
         if (n <= 0)
             continue;
         pkt[n] = '\0';
 
+        /* [WII] A Wii's packets have their own format ("WB..."), so they
+           are taken here instead of by console_serve(). What they mean is
+           the same (a game started, this game is running, here is a
+           snapshot), and from there on the loop below is shared. The
+           list may only be sent when the set loaded is this game's. */
+        {
+            const char *want = cur_serial[0] != '\0' ? console_hash_for(cur_serial) : NULL;
+
+            wii = wii_serve(heard, head, (size_t)n, &from,
+                            game_up && !busy && want != NULL && strcmp(ra_loaded_hash(), want) == 0,
+                            serial, sizeof(serial));
+        }
+        if (wii == WII_HANDLED || (wii == WII_NOT && heard == wii_sock && heard != sock))
+            continue;
+        /* [WII] A Wii sends no proof of an unmodified game, so it never
+           counts as hardcore. A game that starts resets that by itself;
+           this is for one already running when a hardcore PS2 game ends. */
+        if (wii && hardcore_console_ok()) {
+            console_game_started();
+            continue;
+        }
+
         if (strncmp(head, "RAQ1 ", 5) == 0 && !busy)
             login_retry(client, 10);
-        served = console_serve(sock, head, (size_t)n, &from, client);
+        /* [WII] 2 is console_serve()'s "a game has just started". */
+        served = wii == WII_STARTED ? 2 : wii ? 0 : console_serve(sock, head, (size_t)n, &from, client);
+        if (wii == WII_STARTED)
+            wii_forget_list();
         if (served == 2) {
             link_discovered();
             console_game_started();
@@ -1214,7 +1333,7 @@ int main(int argc, char **argv)
             continue;
 
         link_seen(inet_ntoa(from.sin_addr));
-        console_learn(sock, &from);
+        console_learn(heard, &from);
         games_note_telemetry();
         webui_note_packet();
         /* Telemetry waits for the worker: the watch list it would be
@@ -1239,7 +1358,8 @@ int main(int argc, char **argv)
             log_trace("packet %d: %.160s", seen_pkts, head);
         seen_pkts++;
 
-        if (!snapshot_serial(head, serial, sizeof(serial)))
+        /* [WII] wii_serve() has filled serial in for a Wii. */
+        if (!wii && !snapshot_serial(head, serial, sizeof(serial)))
             continue;
 
         /* The console named a game. Everything that is about the game
@@ -1311,7 +1431,8 @@ int main(int argc, char **argv)
         if (!game_up)
             continue;
 
-        if (!snapshot_feed(head, (size_t)n)) {
+        /* [WII] A Wii's snapshot is already in place (WII_SNAPSHOT). */
+        if (wii ? wii != WII_SNAPSHOT : !snapshot_feed(head, (size_t)n)) {
             if (snapshot_stale() && !said_stale) {
                 said_stale = 1;
                 log_warn("the console's watch list does not match the current achievement set; "
@@ -1343,7 +1464,9 @@ int main(int argc, char **argv)
         }
 
         diag_record(snapshot_seq(), snapshot_stats()->bytes);
+        watchlist_match_priors();       /* [WII] does nothing for a PS2 */
         rc_client_do_frame(client);
+        achwatch_frame(client);         /* [WII] does nothing without --watch-ach */
         presence_tick(client, 1);
 
         {
@@ -1372,6 +1495,8 @@ int main(int argc, char **argv)
     webui_stop(ui);
     if (sock != SOCK_INVALID)
         sock_close(sock);
+    if (wii_sock != SOCK_INVALID)       /* [WII] */
+        sock_close(wii_sock);
     ra_destroy(client);
     http_shutdown();
     platform_net_shutdown();

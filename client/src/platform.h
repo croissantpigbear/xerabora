@@ -61,6 +61,10 @@ int platform_wait_readable(sock_t sock, int timeout_ms);
    bitmask, 1 for the first, 2 for the second; 0 on timeout, -1 on error. */
 int platform_wait_readable2(sock_t a, sock_t b, int timeout_ms);
 
+/* [WII] The same for three sockets, bit 4 for c: the PS2's, the page's
+   and the Wii's. */
+int platform_wait_readable3(sock_t a, sock_t b, sock_t c, int timeout_ms);
+
 /* Waits until the socket takes more data. Returns 1 when writable, 0 on
    timeout, -1 on error. */
 int platform_wait_writable(sock_t sock, int timeout_ms);
