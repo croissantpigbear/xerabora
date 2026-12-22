@@ -235,6 +235,9 @@ static struct
     unsigned int agent_sum;
     time_t asked;             /* last WBM1/WBF1/WBL1 sent */
     unsigned int want_ref;    /* reading the fingerprint from here */
+    unsigned int check;       /* reading what is at the remembered address, to compare */
+    unsigned int checked;     /* the address where it is the function */
+    int moved;                /* it was not: look for it */
     int reading_id;           /* asked for the game ID at 0x80000000 */
     unsigned char list[64 * 1024];
     int list_len;
@@ -493,6 +496,8 @@ static void set_game(const char *id)
         return;
     snprintf(g.game, sizeof(g.game), "%s", id);
     g.want_ref = 0;
+    g.check = g.checked = 0;
+    g.moved = 0;
     g_finding = 0;
     g.list_len = 0;
     g.list_id = 0;
@@ -554,7 +559,7 @@ void wii_link_lost(void)
    the list waits, so reading the game's code is not slowed by values. */
 static int use_game_ioctlv(sock_t sock, const struct sockaddr_in *to, unsigned int agent_ioctlv, int agent_looks)
 {
-    unsigned int addr;
+    unsigned int addr = 0;
     int known;
 
     if (agent_ioctlv != 0 || g.game[0] == '\0')
@@ -570,10 +575,23 @@ static int use_game_ioctlv(sock_t sock, const struct sockaddr_in *to, unsigned i
             ask_find(sock, to);
         return 1;
     }
-    known = known_ioctlv(g.game, &addr);
+    /* Two revisions of a disc have one ID and the function in different
+       places, and calling the wrong place crashes the game. So what is at
+       a remembered address is compared with the fingerprint first. */
+    if (g.check) {
+        if (time(NULL) - g.asked >= 1)
+            ask_memory(sock, to, g.check, REF_LEN);
+        return 1;
+    }
+    known = !g.moved && known_ioctlv(g.game, &addr);
     if (!g_have_ref && (strcmp(g.game, "RMGE01") == 0 || strcmp(g.game, "RMGP01") == 0)) {
         g.want_ref = REF_GAME_ADDR;
         ask_memory(sock, to, g.want_ref, REF_LEN);
+        return 1;
+    }
+    if (known && addr != 0 && g_have_ref && g.checked != addr) {
+        g.check = addr;
+        ask_memory(sock, to, g.check, REF_LEN);
         return 1;
     }
     if (known && addr != 0) {
@@ -612,6 +630,8 @@ static void found_by_agent(unsigned int ioctlv, unsigned int best, unsigned int 
                  "the agent keeps its own requests", g.game, best, REF_LEN / 4, where);
     }
     remember_ioctlv(g.game, ioctlv);
+    g.checked = ioctlv;
+    g.moved = 0;
 }
 
 static void got_memory(const unsigned char *p, size_t n)
@@ -652,6 +672,20 @@ static void got_memory(const unsigned char *p, size_t n)
         id[6] = '\0';
         log_info("wii: the agent is already running %s", id);
         set_game(id);
+        return;
+    }
+    if (g.check && addr == g.check && len == REF_LEN) {
+        unsigned int k, hits = 0;
+
+        for (k = 0; k < REF_LEN; k += 4)
+            hits += insn_mask(be32(p + k)) == insn_mask(be32(g_ref + k));
+        g.check = 0;
+        if (hits * 10 >= REF_LEN / 4 * 9) { /* the measure the agent finds it by */
+            g.checked = addr;
+        } else {
+            log_info("wii: IOS_IoctlvAsync is not at %08X in this %s (another version of the game?)", addr, g.game);
+            g.moved = 1;
+        }
         return;
     }
     if (g.want_ref && addr == g.want_ref && len == REF_LEN) {

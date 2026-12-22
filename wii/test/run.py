@@ -8,7 +8,7 @@ achievement of the test set but one must unlock; number 8 must be refused.
 
 With no name, every run but "loss" (5% of the packets lost: an achievement
 that is true for one frame may then be missed, as on a real network)."""
-import os, re, signal, socket, subprocess, sys, tempfile, time
+import os, random, re, signal, socket, struct, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIENT = os.path.join(HERE, "..", "..", "client", "xerabora")
@@ -18,6 +18,7 @@ RUNS = {                        # name: (frames, server's settings, Wii's settin
     "big": (3700, {"BYTES": "5000"}, {}),          # more addresses than Super Smash Bros. Brawl's set
     "chains": (3700, {"NODES": "2720"}, {}),       # as many pointer chains as fit
     "drop": (4300, {}, {"DROP": "2000"}),          # the network dies at frame 2000 and comes back
+    "revision": (3700, {}, {}),    # the remembered IOS_IoctlvAsync is that of another version of the disc
     "loss": (3700, {}, {"LOSS": "0.05"}),
 }
 
@@ -30,22 +31,35 @@ def free_port(kind):
     return n
 
 
+def remembered(tmp):
+    """What the client saved from an earlier version of the same game:
+    the fingerprint fake_wii.py's function has, and a wrong address."""
+    random.seed(7)
+    fn = b"".join(struct.pack(">I", random.getrandbits(32) & 0x7FFFFFFF | 0x7C000000) for _ in range(57))
+    os.makedirs(os.path.join(tmp, "xerabora"), exist_ok=True)
+    with open(os.path.join(tmp, "xerabora", "wii"), "w") as f:
+        f.write(f"ref {fn.hex()}\nioctlv SMNE01 8053a200\n")
+
+
 def run(name):
     frames, server_env, wii_env = RUNS[name]
     web, wii, ps2 = free_port(socket.SOCK_STREAM), free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)
     procs = []
+    game = "SMNE01" if name == "revision" else "RMGE01"
     with tempfile.TemporaryDirectory() as tmp:
         ra_log, cli_log = os.path.join(tmp, "ra"), os.path.join(tmp, "client")
+        if name == "revision":
+            remembered(tmp)
         try:
             procs.append(subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "fake_ra.py"), str(web)],
                                           stdout=open(ra_log, "w"), stderr=subprocess.STDOUT, env={**os.environ, **server_env}))
             time.sleep(0.7)
             env = {**os.environ, "XDG_CONFIG_HOME": tmp, "XERABORA_TEST_HOST": f"http://127.0.0.1:{web}"}
             procs.append(subprocess.Popen([CLIENT, "--no-ui", "--user", "tester", "--password", "x", "--port", str(ps2),
-                                           "--wii-port", str(wii), "--game", f"RMGE01={HASH}"],
+                                           "--wii-port", str(wii), "--game", f"{game}={HASH}"],
                                           stdout=open(cli_log, "w"), stderr=subprocess.STDOUT, env=env))
             time.sleep(1.5)
-            subprocess.run([sys.executable, os.path.join(HERE, "fake_wii.py"), str(wii), str(frames), "RMGE01"],
+            subprocess.run([sys.executable, os.path.join(HERE, "fake_wii.py"), str(wii), str(frames), game],
                            stdout=subprocess.DEVNULL, env={**os.environ, **wii_env}, timeout=200)
             time.sleep(1)
         finally:
@@ -60,6 +74,8 @@ def run(name):
     refused = {int(n) for n in re.findall(r"cannot unlock here: (\d+)", log)}
     want = set(range(1, 23)) - {8}
     ok = want <= got and 8 not in got and refused == {8}
+    if name == "revision":
+        ok = ok and "is not at 8053A200" in log and "in SMNE01 at 8053A100" in log and "uses SMNE01" not in log
     print(f"{name}: {len(want & got)} of {len(want)} unlocked, refused {sorted(refused)}" +
           ("" if ok else f"; MISSING {sorted(want - got)}"))
     if not ok and "-v" in sys.argv:

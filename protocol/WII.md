@@ -58,6 +58,11 @@ The agent begins with IOS requests of its own. Some games do not bear
 those every frame, so the client finds the game's `IOS_IoctlvAsync` and
 the agent sends through that.
 
+The client remembers where it was in each game. Two revisions of a disc have
+one ID and the function in different places, so before using a remembered
+address it reads what is there and compares it; if it is something else, the
+agent looks again.
+
 A snapshot of up to 8 packets of 1428 bytes goes whole every half second;
 in between only `WBD1`. A `WBD1` that does not follow the last snapshot
 the client has is dropped, and the next whole one puts it right.
