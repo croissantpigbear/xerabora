@@ -8,6 +8,8 @@ network, checks the achievements and unlocks them on your account.
 
     Wii (USB Loader GX RA + a small agent) --Wi-Fi--> this client
 
+A work in progress: [the games tried so far](WII-GAMES.md).
+
 Softcore only. GameCube games are not covered: they run through
 Nintendont.
 

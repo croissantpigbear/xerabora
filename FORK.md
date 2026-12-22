@@ -52,6 +52,7 @@ were refused are followed; and lookups use a hash table.
 | `wii/test` | the tests |
 | `protocol/WII.md` | the Wii's protocol |
 | `docs/WII.md` | how to use it |
+| `docs/WII-GAMES.md` | the games tried so far, and those not |
 
 The loader's half is in USB Loader GX RA, a fork of USB Loader GX. It
 carries `wii/stub/stub.bin` and keeps 64 KB of MEM2 from the game. Its build also
@@ -73,11 +74,8 @@ No console and no account needed; Python 3 and a built client:
 A stock client needs `XERABORA_TEST_HOST` for the second: the line is in
 `client/src/ra.c`.
 
-Played on a real Wii, with unlocks: Mario Kart Wii, Xenoblade Chronicles,
-Super Mario Galaxy 1 and 2, Metroid Prime 3, Donkey Kong Country Returns, New
-Super Mario Bros. Wii, Epic Mickey and Mario Party 9. Super Smash Bros. Brawl
-is tracked, but no unlock has been seen in it yet. A PS2 has not been tried
-with this fork yet, only the comparison above.
+The games played on a real Wii are in [docs/WII-GAMES.md](docs/WII-GAMES.md).
+A PS2 has not been tried with this fork yet, only the comparison above.
 
 ## Known limits
 
