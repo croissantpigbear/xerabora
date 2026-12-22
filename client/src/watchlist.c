@@ -176,6 +176,7 @@ static void pmap_clear(struct pmap *m)
     m->used = 0;
 }
 
+/* [WII] Adds k, or gives it another value. */
 static void pmap_put(struct pmap *m, const void *k, int v)
 {
     unsigned i = pmap_slot(k);
@@ -193,7 +194,7 @@ static void pmap_put(struct pmap *m, const void *k, int v)
     m->val[i] = v;
 }
 
-/* -1: not there; -2: the map is full and may not know. */
+/* [WII] -1: not there; -2: the map is full and may not know. */
 static int pmap_get(const struct pmap *m, const void *k)
 {
     unsigned i = pmap_slot(k);
@@ -220,6 +221,7 @@ static int node_index(const rc_memref_t *m)
     return -1;
 }
 
+/* [WII] As node_index(), for the entries. */
 static int direct_index(const rc_memref_t *m)
 {
     int i = pmap_get(&g_direct_map, m);
@@ -862,6 +864,7 @@ static int compile_node(const rc_memref_t *m)
     mm = (const rc_modified_memref_t *)m;
     if (mm->modifier_type != RC_OPERATOR_INDIRECT_READ)
         return -1;
+    /* [WII] g_why, here and below: the reason, for the log and the survey. */
     if (mm->modifier.type != RC_OPERAND_CONST)
         return (g_why = "an offset read from memory"), -1;
 

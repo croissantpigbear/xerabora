@@ -96,6 +96,15 @@ A PS2 has not been tried with this fork yet, only the comparison above.
 - The page's pictures and texts still speak of the PS2.
 - The Wii has not been tried with the Windows, the Linux or the Android client.
 
+## Rules for a change
+
+- A comment with `[WII]` or `[PS2]` that says what it does and why, on the line or
+  just above. `[WII]` also marks what was made for the Wii and works for all.
+- A new file says at its top what it is, with `[new file]` or `[WII]`.
+- What a user or the next merge has to know goes in this file too.
+- The PS2's list stays as xeRAbora's unless there is a good reason:
+  `wii/test/ps2_same.py`.
+
 ## Taking it back into xeRAbora
 
 The commits are in order and each builds: the shared parts first, then the

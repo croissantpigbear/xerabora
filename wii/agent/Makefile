@@ -1,3 +1,5 @@
+# [new file] Builds the agent, its two test builds and the one for --wii-watch. Not for a Mac: powerpc-linux-gnu-gcc
+# (Debian, Ubuntu), and qemu-ppc for host-test.
 CC = powerpc-linux-gnu-gcc
 CFLAGS = -mcpu=750 -mbig -m32 -Os -mmultiple -ffreestanding -fno-builtin -fno-pic -mno-sdata -msdata=none \
          -fno-stack-protector -fno-asynchronous-unwind-tables -fno-jump-tables -fno-shrink-wrap -Wall -Wextra
