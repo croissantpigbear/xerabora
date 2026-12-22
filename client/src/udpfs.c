@@ -851,7 +851,8 @@ int udpfs_start(void)
     g_disc = bound(UDPFS_PORT);
     g_data = bound(0);
     if (g_disc == SOCK_INVALID || g_data == SOCK_INVALID) {
-        log_warn("udpfs: UDP port %d is busy, images are not served", UDPFS_PORT);
+        /* [PS2] Mostly our UDPFS Server, which is as it should be. */
+        log_info("udpfs: another program has UDP port %d, a game server most likely; games come from that one", UDPFS_PORT);
         return -1;
     }
     if (platform_thread_spawn(serve, NULL) != 0)

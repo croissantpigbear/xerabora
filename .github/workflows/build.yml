@@ -78,6 +78,9 @@ jobs:
       - name: PS2 sets that do not fit
         run: python3 wii/test/ps2_full.py
 
+      - name: The page does not hold up the console
+        run: python3 wii/test/page.py
+
       - name: Check the binary runs on any x86-64 CPU
         working-directory: client
         run: |

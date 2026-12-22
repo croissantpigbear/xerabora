@@ -40,6 +40,14 @@ void webui_set_ui_file(const char *path);
    listener is readable; never blocks longer than one request. */
 void webui_serve(sock_t listener, rc_client_t *client);
 
+/* [PS2] Connections that have not said anything yet: whether there are any,
+   and a look at them, to call every time round the main loop. */
+int webui_parked(void);
+void webui_serve_parked(rc_client_t *client);
+
+/* [PS2] Whether an answer from the Web API is still on its way to the page. */
+int webui_busy(void);
+
 /* Pushes the state to a page that asked for the live stream. Called
    once per snapshot: the page then moves in step with the game rather
    than in step with a poll timer. Cheap when nobody is listening. */

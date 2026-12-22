@@ -29,7 +29,8 @@
 
 /* Session state the page renders. Written by the client as things
    happen, read when a request comes in; both happen on the same thread,
-   so no locking. */
+   so no locking. [PS2] The Web API's answers are apart from this: see
+   "What the page may not hold up". */
 static struct
 {
     char console_ip[32];
@@ -73,6 +74,7 @@ static struct
 static volatile int g_quit = 0;
 
 static void web_cache_expire(void);
+static void webui_locks_init(void);     /* [PS2] */
 
 int webui_quit_requested(void)
 {
@@ -274,6 +276,7 @@ static void lan_address(char *out, size_t size)
 
 sock_t webui_start(int port)
 {
+    webui_locks_init();
     struct sockaddr_in addr;
     sock_t s;
     int tries;
@@ -917,9 +920,25 @@ static int build_library(char *buf, size_t size)
     return (int)(p - buf);
 }
 
-/* After an unlock: the game, the shelf and the points all moved. */
+/* After an unlock: the game, the shelf and the points all moved.
+   [PS2] Only says so: the caches are the answering thread's, which looks
+   before each answer (web_cache_check). One being fetched at that moment is
+   old as well and goes with the next look. */
+static volatile unsigned g_web_expired;
+
 static void web_cache_expire(void)
 {
+    g_web_expired++;
+}
+
+static void web_cache_check(void)
+{
+    static unsigned seen;
+    unsigned now = g_web_expired;
+
+    if (seen == now)
+        return;
+    seen = now;
     g_gp_at = 0;
     g_lib_at = 0;
     g_me_at = 0;
@@ -1164,8 +1183,7 @@ static int serve_settings(sock_t c, const char *req, const char *body, rc_client
             webui_set_webapi(1);
             follow_reset();
             /* The page refetches at once, past yesterday's cache. */
-            g_me_at = 0;
-            g_lib_at = 0;
+            web_cache_expire();
             log_info("web api key saved from the page");
             n = snprintf(out, sizeof(out), "{\"ok\":true}");
         }
@@ -1195,8 +1213,7 @@ static int serve_settings(sock_t c, const char *req, const char *body, rc_client
                 webui_set_login(1, me->display_name != NULL ? me->display_name : user);
                 if (config_load_apikey(key, sizeof(key))) {
                     raweb_set_credentials(user, key);
-                    g_me_at = 0;
-                    g_lib_at = 0;
+                    web_cache_expire();
                 }
                 n = snprintf(out, sizeof(out), "{\"ok\":true}");
             } else if (rc == RC_INVALID_CREDENTIALS || rc == RC_EXPIRED_TOKEN || rc == RC_ACCESS_DENIED) {
@@ -1447,19 +1464,179 @@ static void respond(sock_t c, const char *type, const char *body, int len)
     send_all(c, body, len);
 }
 
+/* ---- [PS2] What the page may not hold up (it is so for every console) -------
+
+   All of this runs on the loop that also reads the console's packets. A
+   request that waits for RetroAchievements held that loop: /game asks the Web
+   API four things in a row, and the page sends it when a game starts and 35
+   seconds after each unlock. For those seconds nothing from the console was
+   read or answered. So requests that need the Web API are answered on a thread
+   of their own, one at a time. The caches above belong to whoever holds
+   g_web_lock; the loop only says that they are old (web_cache_expire).
+
+   A browser also opens connections it does not use yet. The loop gave each two
+   seconds to say something; now it parks them and goes on. */
+static struct platform_lock g_web_lock, g_web_count_lock;
+static int g_web_running = 0;
+#define WEB_RUNNING_MAX 16
+
+struct web_job
+{
+    sock_t c;
+    char req[256];
+};
+
+#define PARKED_MAX 16
+#define PARKED_US  2000000ULL
+static struct
+{
+    sock_t c;
+    struct sockaddr_in from;
+    unsigned long long until;
+} g_parked[PARKED_MAX];
+static int g_parked_count = 0;
+
+static void webui_locks_init(void)
+{
+    if (g_web_lock.impl == NULL) {
+        platform_lock_init(&g_web_lock);
+        platform_lock_init(&g_web_count_lock);
+    }
+}
+
+static void web_count(int by)
+{
+    platform_lock(&g_web_count_lock);
+    g_web_running += by;
+    platform_unlock(&g_web_count_lock);
+}
+
+int webui_busy(void)
+{
+    int n;
+
+    platform_lock(&g_web_count_lock);
+    n = g_web_running;
+    platform_unlock(&g_web_count_lock);
+    return n > 0;
+}
+
+/* Answers one request that may have to ask the Web API. */
+static void web_answer(void *arg)
+{
+    struct web_job *j = (struct web_job *)arg;
+    const char *q = strstr(j->req, "id=");
+    unsigned id = q != NULL ? (unsigned)strtoul(q + 3, NULL, 10) : 0;
+    const size_t cap = 512 * 1024;
+    char *body = malloc(cap);
+
+    if (body != NULL) {
+        int len;
+
+        platform_lock(&g_web_lock);
+        web_cache_check();
+        if (strncmp(j->req, "GET /profile", 12) == 0)
+            len = build_profile(body, cap);
+        else if (strncmp(j->req, "GET /library", 12) == 0)
+            len = build_library(body, cap);
+        else if (strncmp(j->req, "GET /comments", 13) == 0)
+            len = build_comments(body, cap, id);
+        else if (strncmp(j->req, "GET /boards", 11) == 0)
+            len = build_leaderboards(body, cap, id);
+        else
+            len = build_game(body, cap, id);
+        platform_unlock(&g_web_lock);
+        respond(j->c, "application/json; charset=utf-8", body, len);
+        free(body);
+    }
+    sock_close(j->c);
+    free(j);
+    web_count(-1);
+}
+
+/* Takes the connection over. */
+static void web_later(sock_t c, const char *req)
+{
+    struct web_job *j = malloc(sizeof(*j));
+    int full;
+
+    platform_lock(&g_web_count_lock);
+    full = g_web_running >= WEB_RUNNING_MAX;
+    platform_unlock(&g_web_count_lock);
+    if (j == NULL || full) {
+        free(j);
+        sock_close(c);          /* the page asks again */
+        return;
+    }
+    j->c = c;
+    snprintf(j->req, sizeof(j->req), "%.255s", req);
+    web_count(1);
+    if (platform_thread_spawn(web_answer, j) != 0)
+        web_answer(j);          /* no thread to be had: as it was */
+}
+
+static void serve_connection(sock_t c, struct sockaddr_in from, rc_client_t *client);
+
 void webui_serve(sock_t listener, rc_client_t *client)
 {
     struct sockaddr_in from;
     socklen_t fromlen = sizeof(from);
-    char req[2048];
-    sock_t c;
-    int n = 0;
+    sock_t c = accept(listener, (struct sockaddr *)&from, &fromlen);
 
-    c = accept(listener, (struct sockaddr *)&from, &fromlen);
     if (c == SOCK_INVALID)
         return;
     g_page_contact = time(NULL);
     g_page_seen = 1;
+
+    if (platform_wait_readable(c, 5) != 1) {
+        if (g_parked_count == PARKED_MAX) {     /* the one that has been silent longest goes */
+            int i, old = 0;
+
+            for (i = 1; i < PARKED_MAX; i++)
+                if (g_parked[i].until < g_parked[old].until)
+                    old = i;
+            sock_close(g_parked[old].c);
+            g_parked[old] = g_parked[--g_parked_count];
+        }
+        g_parked[g_parked_count].c = c;
+        g_parked[g_parked_count].from = from;
+        g_parked[g_parked_count++].until = platform_usec() + PARKED_US;
+        return;
+    }
+    serve_connection(c, from, client);
+}
+
+int webui_parked(void)
+{
+    return g_parked_count > 0;
+}
+
+/* Serves those that have spoken since and closes those that never did. */
+void webui_serve_parked(rc_client_t *client)
+{
+    int i = 0;
+
+    while (i < g_parked_count) {
+        sock_t c = g_parked[i].c;
+        struct sockaddr_in from = g_parked[i].from;
+        int said = platform_wait_readable(c, 0) == 1;
+
+        if (!said && platform_usec() < g_parked[i].until) {
+            i++;
+            continue;
+        }
+        g_parked[i] = g_parked[--g_parked_count];
+        if (said)
+            serve_connection(c, from, client);
+        else
+            sock_close(c);
+    }
+}
+
+static void serve_connection(sock_t c, struct sockaddr_in from, rc_client_t *client)
+{
+    char req[2048];
+    int n = 0;
 
     /* One request: headers, plus the body of a settings POST, which may
        need a second read. Anything larger than this buffer is cut short and
@@ -1571,35 +1748,8 @@ void webui_serve(sock_t listener, rc_client_t *client)
         strncmp(req, "GET /boards", 11) == 0 ||
         strncmp(req, "GET /comments", 13) == 0 ||
         strncmp(req, "GET /game", 9) == 0) {
-        char *body = malloc(512 * 1024);
-
-        if (body != NULL) {
-            int len;
-
-            if (strncmp(req, "GET /profile", 12) == 0) {
-                len = build_profile(body, 512 * 1024);
-            } else if (strncmp(req, "GET /library", 12) == 0) {
-                len = build_library(body, 512 * 1024);
-            } else if (strncmp(req, "GET /comments", 13) == 0) {
-                const char *q = strstr(req, "id=");
-
-                len = build_comments(body, 512 * 1024,
-                                     q != NULL ? (unsigned)strtoul(q + 3, NULL, 10) : 0);
-            } else if (strncmp(req, "GET /boards", 11) == 0) {
-                const char *q = strstr(req, "id=");
-
-                len = build_leaderboards(body, 512 * 1024,
-                                         q != NULL ? (unsigned)strtoul(q + 3, NULL, 10) : 0);
-            } else {
-                const char *q = strstr(req, "id=");
-
-                len = build_game(body, 512 * 1024,
-                                 q != NULL ? (unsigned)strtoul(q + 3, NULL, 10) : 0);
-            }
-
-            respond(c, "application/json; charset=utf-8", body, len);
-            free(body);
-        }
+        web_later(c, req);      /* [PS2] */
+        return;                 /* closed over there */
     } else if (strncmp(req, "GET /state", 10) == 0) {
         char *body = malloc(256 * 1024);
 

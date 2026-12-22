@@ -43,6 +43,12 @@ their first lines, with `[WII]` or `[new file]`.
 - a snapshot of more than three packets comes as what changed, every frame, instead of
   whole every second or third (`RA1D`: `snapshot.c`, `protocol/PROTOCOL.md`).
 
+The page no longer holds up the console, whichever it is: its requests to the Web API are
+answered on a thread of their own, and connections that a browser opens and does not
+use are parked (`webui.c`, "What the page may not hold up"). Before, the page's request
+for a game, sent at its start and 35 seconds after each unlock, left the console
+unheard for as long as RetroAchievements took over four answers.
+
 And with any OPL: some sets have more pointer chains than
 the console follows (a PS1 game 256). As a rule achievements come first
 already, but not those that go through `{recall}`, nor a subset's, and when a
@@ -89,6 +95,7 @@ No console and no account needed; Python 3 and a built client:
     python3 wii/test/ps2_changes.py OPL_SOURCE [STOCK_XERABORA]
                                                 our OPL's own code as the console, under qemu-mipsel: up to
                                                 1280 chains, each achievement true for one frame, lost packets
+    python3 wii/test/page.py                    the page asking the Web API while a console wants answers
     make -C wii/agent host-test                 the agent's own code under qemu-ppc
     python3 wii/test/disc.py                    the loader saying which disc it starts
     make -C wii/stub host-test                  which agent the stub runs, under qemu-ppc

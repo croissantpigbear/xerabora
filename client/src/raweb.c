@@ -7,6 +7,7 @@
 
 #include "http.h"
 #include "log.h"
+#include "platform.h"
 #include "version.h"
 
 #define JSMN_STATIC
@@ -18,11 +19,18 @@
 
 static char g_user[64];
 static char g_key[64];
+/* [PS2] The page's requests come from a thread of their own (webui.c), and the
+   settings may change these meanwhile. */
+static struct platform_lock g_who_lock;
 
 void raweb_set_credentials(const char *user, const char *api_key)
 {
+    if (g_who_lock.impl == NULL)        /* the first call is before any thread */
+        platform_lock_init(&g_who_lock);
+    platform_lock(&g_who_lock);
     snprintf(g_user, sizeof(g_user), "%s", user != NULL ? user : "");
     snprintf(g_key, sizeof(g_key), "%s", api_key != NULL ? api_key : "");
+    platform_unlock(&g_who_lock);
 }
 
 int raweb_have_credentials(void)
@@ -64,10 +72,12 @@ static int json_get(struct json *j, const char *endpoint, const char *query)
     if (!raweb_have_credentials())
         return 0;
 
+    platform_lock(&g_who_lock);
     /* [WII] XERABORA_TEST_WEB: a stand-in server, for wii/test only. */
     snprintf(url, sizeof(url), "%s%s?z=%s&y=%s%s%s",
              getenv("XERABORA_TEST_WEB") != NULL ? getenv("XERABORA_TEST_WEB") : RAWEB_HOST,
              endpoint, g_user, g_key, query != NULL ? "&" : "", query != NULL ? query : "");
+    platform_unlock(&g_who_lock);
     snprintf(agent, sizeof(agent), "%s/%s", XERABORA_NAME, XERABORA_VERSION);
 
     memset(&res, 0, sizeof(res));

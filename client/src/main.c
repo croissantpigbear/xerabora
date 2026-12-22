@@ -1001,12 +1001,13 @@ int main(int argc, char **argv)
         webui_open_browser(webui_port());
         platform_on_stop(&g_stop);
         while (!g_stop && !webui_quit_requested()) {
-            if (platform_wait_readable(only, 500) == 1) {
+            if (platform_wait_readable(only, webui_parked() ? 20 : 500) == 1) {
                 webui_serve(only, NULL);
                 only = webui_rebind(only);
                 if (only == SOCK_INVALID)
                     break;
             }
+            webui_serve_parked(NULL);
             follow_tick(0);
             webui_push(NULL);
             if (!server && webui_page_gone(PAGE_GONE_GRACE)) {
@@ -1195,7 +1196,7 @@ int main(int argc, char **argv)
         const char *head = (const char *)pkt;
         char serial[16];
         const char *hash;
-        int n, served, ready, busy, held, wait_ms;
+        int n, served, ready, busy, held, parked, wait_ms;
         int wii;            /* [WII] what wii_serve() made of the packet: WII_... */
         sock_t heard;       /* [WII] the socket it came on */
 
@@ -1271,6 +1272,13 @@ int main(int argc, char **argv)
         held = console_transfer_active();
         if (held)
             wait_ms = 100;
+        /* [PS2] Connections of the page that have not spoken yet: look in on
+           them, and come back soon if nothing else happens. */
+        if (!held)
+            webui_serve_parked(busy ? NULL : client);
+        parked = !held && webui_parked();
+        if (parked)
+            wait_ms = 20;
         /* [WII] Waits on the Wii's socket as well (bit 4). */
         ready = platform_wait_readable3(sock, held ? SOCK_INVALID : ui, held ? SOCK_INVALID : wii_sock, wait_ms);
         if (ready < 0) {
@@ -1285,7 +1293,7 @@ int main(int argc, char **argv)
         }
         if (ready == 0) {
             link_idle((unsigned long)wait_ms);
-            if (busy || held)
+            if (busy || held || parked)
                 continue;
             rc_client_idle(client); /* retries of queued unlocks */
             login_retry(client, 60);
@@ -1536,6 +1544,9 @@ int main(int argc, char **argv)
     if (wii_sock != SOCK_INVALID)       /* [WII] */
         sock_close(wii_sock);
     ra_destroy(client);
+    /* [PS2] The page's thread may be in a request; the system tidies up then. */
+    if (webui_busy())
+        return 0;
     http_shutdown();
     platform_net_shutdown();
     return 0;
