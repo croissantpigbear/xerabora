@@ -6,14 +6,17 @@
 
     RAP1 <console-ip> <port>          discovery, sent from inside the game
     RAQ1 <hash> <serial> <ip> <port>  "do you know this image?", from the menu
+                                      [PS2] ours adds <crc> <kinds> <chains it follows>
     RAG1 <hash> <index> <ip> <port>   "send chunk <index> of the watch list"
     RAD1 <hash> <index> <ip> <port>   "send chunk <index> of the game's set"
     RA15 ... <values>                 telemetry: one snapshot part per packet
+    RA1D ... <changes>                [PS2] the same, only what changed: ra_watch.h
     RAI1 <serial> <hash>              the running game and its image, once a second
 
   PC -> console, to the address given in the request:
 
-    RAO1 OK <client>/<version>        discovery reply
+    RAO1 OK <client>/<version> changes   discovery reply; [PS2] the last word: takes RA1D
+    RAF1 0                            [PS2] a packet of changes was lost: send it whole
     RAA1 OK <bytes> <chunks> <achievements> <title>
                                       image known, watch list ready; the
                                       last two fields are optional extras

@@ -51,13 +51,43 @@
    (see the raudp.c header). Four parts per frame at 60 fps would need
    240 and drop packets; three need 180 and leave headroom. So the wire
    carries at most RA_SNAP_PARTS_PER_FRAME parts a frame: a set that
-   needs more is sent every second or third frame (ee_core/src/ra.c),
-   and a set that fits three parts is sent every frame, as it always
-   was. A set with subsets can need six parts. */
+   needs more is sent every second or third frame, and a set that fits
+   three parts is sent every frame, as it always was. A set with subsets
+   can need six parts.
+
+   [FORK] To a client that says it can, such a set is sent every frame
+   after all, as what changed: see "Changes only" below. */
 #define RA_SNAP_PARTS           9
 #define RA_SNAP_PARTS_PER_FRAME 3
 
 #define RA_SNAP_MAX_BYTES (RA_SNAP_CHUNK_BYTES * RA_SNAP_PARTS)
+
+/* ---- [FORK] Changes only -------------------------------------------------
+
+   What a Wii does too (xeRAbora, protocol/WII.md). A snapshot of more than
+   RA_SNAP_PARTS_PER_FRAME parts is too much to send every frame, and in the
+   frames between, something that lasts one frame is missed. But from one
+   frame to the next few values change, so those go alone:
+
+     - the snapshot counts as blocks of RA_CHG_BLOCK bytes;
+     - a packet with the tag "RA1D" instead of "RA15" and the same text
+       header carries, little-endian, the seq of the snapshot it builds on
+       (32 bits), the size of the whole snapshot (32 bits), then per changed
+       block its number (16 bits) and its bytes (fewer for the last block);
+     - it takes RA_CHG_PARTS packets at most, counted by pt and np as ever.
+       With nothing changed one still goes: a frame passed, and that counts;
+     - the whole snapshot goes at the start, every RA_CHG_WHOLE_EVERY
+       snapshots, when more has changed than fits, and when the PC sends
+       "RAF1 " because it missed a packet.
+
+   raudp does this only for a client whose "RAO1" says " changes"; any other
+   gets whole snapshots every second or third frame, as before. */
+#define RA_CHG_BLOCK       32
+#define RA_CHG_HEAD        8                                                          /* the seq and the size */
+#define RA_CHG_PER_PART    ((RA_SNAP_CHUNK_BYTES - RA_CHG_HEAD) / (RA_CHG_BLOCK + 2)) /* 37 */
+#define RA_CHG_PARTS       RA_SNAP_PARTS_PER_FRAME
+#define RA_CHG_WHOLE_EVERY 60 /* a second */
+#define RA_CHG_BLOCKS_MAX  ((RA_SNAP_MAX_BYTES + RA_CHG_BLOCK - 1) / RA_CHG_BLOCK)
 
 /* A watch list entry packs into one word: the address in the low 28
    bits (the PS2 memory map ends at 0x02003FFF, which fits with room to
@@ -121,8 +151,18 @@ struct ra_watch_file
 #define RA_NODE_MAGIC 0x324E4152 /* "RAN2" in little-endian */
 
 /* Node ceiling. Nodes travel with the list into module storage, 20
-   bytes each there, and add 8 bytes each to a snapshot. */
-#define RA_NODE_MAX 512
+   bytes each there, and add 8 bytes each to a snapshot.
+
+   [FORK] 1440 where it was 512: as many as a snapshot of RA_SNAP_MAX_BYTES
+   has room for. 30 PS2 sets have more than 512, and 1000 achievements could
+   not unlock for it. Only a set that has them pays for them: the list block
+   and the snapshot are sized to the set.
+
+   A console that takes fewer drops all chains of a longer list, so the
+   console names its number at the end of "RAQ1", and the client gives one
+   that does not RA_NODE_MAX_OLD at most. */
+#define RA_NODE_MAX     1440
+#define RA_NODE_MAX_OLD 512
 
 /* Node ceiling for a PS1 game. rapops holds the nodes in its module
    image, 12 bytes each. */

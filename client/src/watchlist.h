@@ -102,6 +102,11 @@ int watchlist_values_cap(void);
 int watchlist_unreadable(unsigned *ids, const char **why, int max);
 /* [PS2] Achievements that work because the achievements' chains went first. */
 int watchlist_ps2_gained(void);
+
+/* [PS2] How many pointer chains the console follows, for the next build:
+   RA_NODE_MAX for our OPL, RA_NODE_MAX_OLD for one that does not say. */
+void watchlist_set_ps2_nodes(int max);
+int watchlist_ps2_nodes(void);
 /* Bytes a Wii agent sends a frame for the last build: entries' values,
    then each node's value. */
 int watchlist_compact_bytes(void);

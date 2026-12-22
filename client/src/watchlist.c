@@ -22,6 +22,7 @@
       took 15 seconds                                   pmap_...
     - [PS2] when a PS2 set has more chains than fit, the achievements'
       go first if that lets more of them unlock         build_nodes_ps2
+    - [PS2] a console says how many chains it follows   watchlist_set_ps2_nodes
     - each achievement that cannot unlock keeps its reason
                                                         WHY, watchlist_unreadable
 
@@ -85,6 +86,7 @@ static const rc_memref_t *g_node_of[RA_NODE_MAX_WII];
 static int g_node_count = 0;
 static int g_node_full = 0;
 static int g_node_cap = RA_NODE_MAX;
+static int g_ps2_nodes = RA_NODE_MAX;   /* [PS2] what the console follows */
 static int g_with_recall = 0;
 
 /* Snapshot values are little-endian on the wire, whatever this PC is. */
@@ -1035,7 +1037,7 @@ static int build_nodes(rc_client_t *client, int achievements_first)
     pmap_clear(&g_node_map);
     g_node_cap = client->game->public_.console_id == RC_CONSOLE_PLAYSTATION ? RA_NODE_MAX_PS1
                : client->game->public_.console_id == RC_CONSOLE_WII ? RA_NODE_MAX_WII
-               : RA_NODE_MAX;
+               : g_ps2_nodes;
     if (achievements_first) {
         int room = (RA_SNAP_MAX_BYTES - g_bytes) / RA_NODE_PAIR_BYTES;
 
@@ -1615,7 +1617,7 @@ void watchlist_log_survey(rc_client_t *client)
              game != NULL && game->title != NULL ? game->title : "?", game != NULL ? game->id : 0,
              s.achievements, s.locked, s.leaderboards);
     log_info("survey: whole set: %d addresses (ceiling %d), %d bytes direct, %d chains (%d compile, ceiling %d), snapshot %d bytes (ceiling %d), %d parts of %d",
-             s.entries, WATCH_CAP, s.bytes, s.chains, s.chains_ok, RA_NODE_MAX,
+             s.entries, WATCH_CAP, s.bytes, s.chains, s.chains_ok, g_ps2_nodes,
              s.snapshot, RA_SNAP_MAX_BYTES, parts_for(s.snapshot), RA_SNAP_CHUNK_BYTES);
     log_info("survey: locked + leaderboards: %d addresses, %d bytes direct, %d chains (%d compile), snapshot %d bytes, %d parts",
              s.need_entries, s.need_bytes, s.need_chains, s.need_chains_ok,
@@ -2111,6 +2113,19 @@ uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_b
 }
 
 /* ---- [WII] For --wii-survey and the log ------------------------------ */
+
+/* [PS2] Our OPL follows RA_NODE_MAX chains, an older one or hacan's
+   RA_NODE_MAX_OLD, and drops all of them when the list has more. So the
+   list is built for the console that asks: console.c. */
+void watchlist_set_ps2_nodes(int max)
+{
+    g_ps2_nodes = max < RA_NODE_MAX_OLD ? RA_NODE_MAX_OLD : max > RA_NODE_MAX ? RA_NODE_MAX : max;
+}
+
+int watchlist_ps2_nodes(void)
+{
+    return g_ps2_nodes;
+}
 
 /* [PS2] See build_nodes_ps2(). */
 int watchlist_ps2_gained(void)

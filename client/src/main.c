@@ -1460,6 +1460,13 @@ int main(int argc, char **argv)
 
         /* [WII] A Wii's snapshot is already in place (WII_SNAPSHOT). */
         if (wii ? wii != WII_SNAPSHOT : !snapshot_feed(head, (size_t)n)) {
+            /* [PS2] A list for another number of pointer chains? Once a game. */
+            if (snapshot_odd_bytes() != 0 && !said_stale && !said_first && console_refit(client, snapshot_odd_bytes())) {
+                snapshot_reset();
+                continue;
+            }
+            if (snapshot_wants_whole())
+                console_send_whole();
             if (snapshot_stale() && !said_stale) {
                 said_stale = 1;
                 log_warn("the console's watch list does not match the current achievement set; "
@@ -1475,6 +1482,8 @@ int main(int argc, char **argv)
             said_first = 1;
             log_info("first complete snapshot: %u parts, %u bytes, %u addresses",
                      st->parts, st->bytes, st->count);
+            if (st->parts > RA_SNAP_PARTS_PER_FRAME)    /* [PS2] */
+                log_info("too long to come whole every frame: from a console that can, only what changed comes in between");
             ra_log_summary(client);
             /* Only now is the console provably listening on the socket the
                notice goes to; on discovery it is still in the game's boot. */
@@ -1504,6 +1513,8 @@ int main(int argc, char **argv)
             webui_set_hw(st);
             /* One push per snapshot: the page moves with the game. */
             webui_push(client);
+            if ((st->frames % 3600) == 0 && st->changes > 0) /* [PS2] */
+                log_info("%lu of %lu snapshots came as changes only", st->changes, st->frames);
             if ((st->frames % 3600) == 0)
                 log_info("%lu snapshots | %lu skipped by console | %lu repeated | %lu incomplete | console rx fifo %u (max %u)",
                          st->frames, st->gaps, st->dupes, st->torn, st->rxq, st->rxq_max);

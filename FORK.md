@@ -34,8 +34,17 @@ their first lines, with `[WII]` or `[new file]`.
 | `.github/workflows/build.yml` | tests the Wii's side; builds and releases the client only | the OPL fork is hacan359's |
 | `.gitignore`, `README.md`, `docs/DEVELOPMENT.md`, `protocol/PROTOCOL.md` | the agent's build output, notices and links | |
 
-**For the PS2** (`[PS2]` in the code): some sets have more pointer chains than
-the console follows (512, a PS1 game 256). As a rule achievements come first
+**For the PS2** (`[PS2]` in the code), with our OPL fork (`opl-ra-udpfs`):
+
+- it follows 1440 pointer chains instead of 512. The console says how many at the end of
+  `RAQ1`; one that does not gets a list of 512 as ever. The list a console has stored
+  may be the other kind, so a snapshot of the wrong size makes the client try that one
+  (`console_refit()`);
+- a snapshot of more than three packets comes as what changed, every frame, instead of
+  whole every second or third (`RA1D`: `snapshot.c`, `protocol/PROTOCOL.md`).
+
+And with any OPL: some sets have more pointer chains than
+the console follows (a PS1 game 256). As a rule achievements come first
 already, but not those that go through `{recall}`, nor a subset's, and when a
 snapshot gets too long all chains go. Then the achievements' chains go first, as
 many as fit, if that makes more of them work. The console keeps its list, so the
@@ -77,6 +86,9 @@ No console and no account needed; Python 3 and a built client:
     python3 wii/test/ps2_same.py STOCK_XERABORA generated PS2 and PS1 sets: this client and a stock one
                                                 must give the console the same watch list, byte for byte
     python3 wii/test/ps2_full.py [STOCK_XERABORA] a stand-in PS2, and sets with too many chains
+    python3 wii/test/ps2_changes.py OPL_SOURCE [STOCK_XERABORA]
+                                                our OPL's own code as the console, under qemu-mipsel: up to
+                                                1280 chains, each achievement true for one frame, lost packets
     make -C wii/agent host-test                 the agent's own code under qemu-ppc
     python3 wii/test/disc.py                    the loader saying which disc it starts
     make -C wii/stub host-test                  which agent the stub runs, under qemu-ppc

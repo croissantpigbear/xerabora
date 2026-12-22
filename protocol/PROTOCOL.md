@@ -48,10 +48,11 @@ with header and padding stays under a 960-byte receive ceiling.
 ## Discovery
 
     console -> PC   RAP1 <console-ip> <port>
-    PC -> console   RAO1 OK <client>/<version>
+    PC -> console   RAO1 OK <client>/<version> [changes]
 
 The console broadcasts `RAP1`; a listening client answers with its name
-and version. Used to confirm the link.
+and version. Used to confirm the link. `changes`, in this fork, says that
+the client takes `RA1D` (see "Changes only").
 
 A broadcast does not cross a router. A console that knows the client's
 address (the PS2 agent takes it from its network settings) sends every
@@ -60,7 +61,7 @@ see the same request twice and answers each one.
 
 ## Identify a game
 
-    console -> PC   RAQ1 <hash> <serial> <console-ip> <port> [<checksum> [<kinds>]]
+    console -> PC   RAQ1 <hash> <serial> <console-ip> <port> [<checksum> [<kinds> [<chains>]]]
     PC -> console   RAA1 OK <bytes> <chunks> [<achievements> <title>]
                     RAA1 WAIT
                     RAA1 NO
@@ -219,6 +220,26 @@ last carries the same number of bytes, so part `pt` lands at `pt`
 times that number. A snapshot is complete when all `np` parts with the
 same `sq` have arrived; its length shows whether chain nodes
 follow the direct values (see "Fetch the watch list").
+
+### Changes only
+
+This fork, with its OPL. A snapshot of more than three packets is too much
+for every frame. An agent whose client answered `RAO1 ... changes` may send,
+in place of the whole snapshot, what differs from the one before:
+
+    console -> PC   RA1D <text header> <base:32> <size:32> { <block:16> <bytes> }
+
+All numbers after the header are little-endian. `base` is the `sq` of the
+snapshot this one builds on, not cut to six digits; `size` that of the whole
+snapshot. A block is 32 bytes, the last one what is left. Each of the `np`
+packets, three at most, starts with `base` and `size`. No blocks at all means
+a frame in which nothing changed, and counts as a frame. A client that does not
+hold `base` waits for the next whole snapshot, which comes once a second, or asks:
+
+    PC -> console   RAF1 0
+
+`chains` in `RAQ1` is how many chain nodes the agent follows; without it the client
+sends a list of 512 at most, since an agent drops all nodes of a longer one.
 
 The other fields are counters the client shows in `/state` under `hw`
 and may be missing from another agent:
