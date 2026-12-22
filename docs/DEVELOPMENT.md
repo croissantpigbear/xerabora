@@ -67,6 +67,7 @@ after cloning. Building the client needs only `third_party/rcheevos`; the
 | `protocol/` | the wire protocol &mdash; [`PROTOCOL.md`](../protocol/PROTOCOL.md) plus the shared `ra_snap.h` / `ra_watch.h` |
 | `opl/` | submodule &rarr; the [OPL+RA fork](https://github.com/hacan359/Open-PS2-Loader/tree/ra), the PS2 agent. RA additions: `src/ra*.c`, `ee_core/src/ra.c`, `ee_core/src/ra_overlay.c`, `modules/network/raudp`, `modules/network/ps2ips-ra`, small changes in `SMSTCPIP` and `smap-ingame`; for a game started from the PC `src/pclaunch.c`, `modules/network/udpfs_*`, `modules/network/raudp_ms` and `modules/iopcore/cdvdman/device-udpfs.c` |
 | `third_party/rcheevos` | submodule, rcheevos, unmodified |
+| `wii/` | *this fork:* the Wii's stub and agent, and the tests ([`FORK.md`](../FORK.md), [`docs/WII.md`](WII.md), [`protocol/WII.md`](../protocol/WII.md)) |
 | `docs/` | the project page, the usage guide, screenshots |
 | `tools/` | development helpers |
 

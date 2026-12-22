@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **This is an unofficial fork that adds the Wii.** xeRAbora is
+> [hacan359's](https://github.com/hacan359/xerabora); for the PS2, use that
+> one. How to use it with a Wii: [docs/WII.md](docs/WII.md). What is
+> different and why: [FORK.md](FORK.md). Report problems with the Wii here,
+> not there. Everything below is xeRAbora's README.
+
 <p align="center">
   <img src="docs/banner.png" alt="xeRAbora" width="720">
 </p>

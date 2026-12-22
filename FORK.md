@@ -1,0 +1,89 @@
+# What this fork changes
+
+An unofficial fork of [xeRAbora](https://github.com/hacan359/xerabora) by
+hacan359, from 2.8.0 (`407b8e7`). It adds one thing: **the Wii as a second
+console**. The client, its page, the PS2 and everything else are hacan359's
+work, and the licences are unchanged.
+
+The PS2 works as before, in the same program at the same time: it keeps
+port 18194 and the Wii has 46464.
+
+## Finding the changes
+
+Every place where a file of xeRAbora's was changed has a comment that
+starts with `[WII]` and says what the change does and why. New files say so
+in their first lines.
+
+    git grep -n '\[WII\]'                  every change
+    git diff 407b8e7 -- client/src/main.c  one file against the original
+
+## Files of xeRAbora's that changed
+
+| file | what changed | why |
+|---|---|---|
+| `client/src/main.c` | a second socket; `wii_serve()` sees a packet before `console_serve()`; the Wii's options | the Wii speaks another protocol. From "this game is running, here is a snapshot" on, the loop is shared |
+| | a Wii packet ends a hardcore proof still standing from a PS2 game | a Wii sends no proof, so it never counts as hardcore |
+| `client/src/watchlist.c` | big-endian values, bigger lists, more kinds of pointer chains, the Wii's list format | the list of what to read is built here for every console. Its first comment lists each change and whether it is for the Wii only |
+| `client/src/watchlist.h` | the functions and limits for that | |
+| `client/src/snapshot.c`, `.h` | `snapshot_feed_whole()` | `wii.c` puts a Wii's packets together itself |
+| `client/src/platform.c`, `.h` | `platform_wait_readable3()` | waits on the PS2's, the page's and the Wii's socket |
+| `client/src/ra.c`, `raweb.c` | `XERABORA_TEST_HOST`, `XERABORA_TEST_WEB` | the tests run against a stand-in server |
+| `client/src/version.h` | `-wii` after the version | so the page, the log and RetroAchievements' server can tell this fork |
+| `client/Makefile` | the new sources; `make wii-data` | Android reads the list of sources from here |
+| `.gitignore`, `.github/workflows/build.yml`, `README.md`, `docs/DEVELOPMENT.md`, `protocol/PROTOCOL.md` | the agent's build output, a test step, notices and links | |
+
+Two changes in `watchlist.c` are not for the Wii only: a `{recall}` with
+nothing remembered counts as 0, as rcheevos has it, so a few chains that
+were refused are followed; and lookups use a hash table.
+
+## New files
+
+| file | what it is |
+|---|---|
+| `client/src/wii.c`, `.h` | the Wii's protocol: sends the agent and the list, takes snapshots, finds the game's `IOS_IoctlvAsync`, answers the loader |
+| `client/src/wii_data.c`, `.h` | the agent, built in (from `client/tools/embed-wii.py`) |
+| `client/src/wiihash.c`, `.h` | hashes of Wii disc images (ISO, WBFS), `--wii-hash`, `--wii-survey` |
+| `client/src/achwatch.c`, `.h` | `--watch-ach`, for any console |
+| `wii/stub` | the code the loader starts a game with: brings up the network and fetches the agent |
+| `wii/agent` | the agent: reads memory once a frame and sends it |
+| `wii/wiira.h`, `ipc.h` | what the two share |
+| `wii/test` | the tests |
+| `protocol/WII.md` | the Wii's protocol |
+| `docs/WII.md` | how to use it |
+
+The loader's half is in USB Loader GX RA, a fork of USB Loader GX. It
+carries `wii/stub/stub.bin` and keeps 64 KB of MEM2 from the game.
+
+## How it is tested
+
+No console and no account needed; Python 3 and a built client:
+
+    python3 wii/test/run.py                     a stand-in server, the client and a stand-in Wii:
+                                                21 achievements must unlock and one must be refused;
+                                                also with 5000 addresses, 2700 chains and a lost connection
+    python3 wii/test/ps2_same.py STOCK_XERABORA generated PS2 and PS1 sets: this client and a stock one
+                                                must give the console the same watch list, byte for byte
+    make -C wii/agent host-test                 the agent's own code under qemu-ppc
+
+A stock client needs `XERABORA_TEST_HOST` for the second: the line is in
+`client/src/ra.c`.
+
+Played on a real Wii, with unlocks: Mario Kart Wii, Xenoblade Chronicles,
+Super Mario Galaxy, Metroid Prime 3, Donkey Kong Country Returns. That was
+with earlier versions of this code; this fork itself has not been on a
+Wii yet.
+
+## Known limits
+
+- Softcore only.
+- One game at a time: with a PS2 and a Wii playing at once, the client
+  goes back and forth between their sets.
+- No GameCube games.
+- The page's pictures and texts still speak of the PS2.
+- The Wii has not been tried with the Windows or the Android client.
+
+## Taking it back into xeRAbora
+
+The commits are in order and each builds: the shared parts first, then the
+Wii. To follow a new xeRAbora release, `git fetch upstream` and
+`git rebase upstream/main`.
