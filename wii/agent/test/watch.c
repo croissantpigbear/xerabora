@@ -1,4 +1,4 @@
-/* The watching agent's report, under qemu-ppc, with made-up threads.
+/* [new file] The watching agent's report, under qemu-ppc, with made-up threads.
      make -C wii/agent watch-test   (writes /tmp/watch.bin) */
 #include <stdio.h>
 #include <stdlib.h>

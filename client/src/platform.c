@@ -301,6 +301,7 @@ int platform_wait_readable3(sock_t a, sock_t b, sock_t c, int timeout_ms)
     return mask;
 }
 
+/* [WII] As it was, for two. */
 int platform_wait_readable2(sock_t a, sock_t b, int timeout_ms)
 {
     return platform_wait_readable3(a, b, SOCK_INVALID, timeout_ms);

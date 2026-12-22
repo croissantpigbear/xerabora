@@ -157,6 +157,7 @@ struct pmap
 };
 static struct pmap g_node_map, g_direct_map;
 
+/* [WII] The table behind both lookups below: open addressing, by pointer. */
 static unsigned pmap_slot(const void *k)
 {
     uintptr_t x = (uintptr_t)k;
@@ -202,6 +203,7 @@ static int pmap_get(const struct pmap *m, const void *k)
     return m->used >= PMAP_SIZE * 3 / 4 ? -2 : -1;
 }
 
+/* [WII] Both were a scan of the table; the scan is left for a full map. */
 static int node_index(const rc_memref_t *m)
 {
     int i = pmap_get(&g_node_map, m);
@@ -439,7 +441,8 @@ static int is_read(uint8_t type)
 }
 
 /* The memref a {recall} operand reads. NULL for a remembered constant,
-   or a recall with nothing remembered. */
+   or a recall with nothing remembered. [WII] Not any more for a delta or
+   prior read: resolve_operand() sees to those. */
 static const rc_memref_t *recall_memref(const rc_operand_t *op)
 {
     if (op->type != RC_OPERAND_RECALL || !is_read(op->memref_access_type))
@@ -544,7 +547,7 @@ static int term_cut(struct term *t, uint8_t size)
 {
     unsigned shift = 0, width;
 
-    if (g_be)
+    if (g_be)                       /* [WII] */
         return term_cut_be(t, size);
 
     switch (size) {
@@ -581,8 +584,11 @@ static int whole_size(uint8_t size)
 }
 
 /* Describes the operand a chain step hangs off. Returns 0 for what the
-   console cannot compute: a delta or prior read,
-   two memory values combined, division, a mask with holes. */
+   console cannot compute, with the reason ([WII] WHY). On a PS2 that is a
+   delta or prior read, two memory values combined, division, a mask with
+   holes. [WII] A Wii's agent computes those too, as operation nodes and
+   values it keeps from earlier frames; what is left out there are float,
+   BCD and bit-count reads and a history of a history. */
 static int resolve_operand(const rc_operand_t *op, struct term *t)
 {
     rc_operand_t plain32, recalled;
@@ -594,10 +600,12 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
     memset(t, 0, sizeof(*t));
     t->scale = 1;
 
+    /* build_nodes() goes through the chains without these first, then with.
+       [WII] The reason is kept, here and below. */
     if (is_recall && !g_with_recall)
         return WHY("a remembered value");
 
-    if (const_operand(op, &t->add)) {
+    if (const_operand(op, &t->add)) {   /* [WII] was: a constant only, not arithmetic on them */
         t->kind = TERM_CONST;
         return 1;
     }
@@ -1066,7 +1074,7 @@ static void count_indirect(rc_client_t *client)
     int chained = 0;
 
     g_indirect = 0;
-    g_bad_n = 0;
+    g_bad_n = 0;                    /* [WII] watchlist_unreadable() */
 
     for (subset = game->subsets; subset != NULL; subset = subset->next) {
         rc_client_achievement_info_t *a = subset->achievements;
@@ -1561,11 +1569,12 @@ int watchlist_build(rc_client_t *client)
     rc_memrefs_t *pool;
     rc_memref_list_t *ml;
     int off = 0, n = 0, pass;
-    static struct pmap followed;
+    static struct pmap followed;    /* [WII] the addresses that chains start from */
 
     g_count = 0;
     g_bytes = 0;
     pmap_clear(&g_direct_map);
+    /* [WII] From here on everything is for this console's byte order. */
     g_be = client != NULL && client->game != NULL &&
            (client->game->public_.console_id == RC_CONSOLE_WII ||
             client->game->public_.console_id == RC_CONSOLE_GAMECUBE);
@@ -1668,6 +1677,7 @@ int watchlist_node_count(void)
     return g_node_count;
 }
 
+/* [WII] The size of the values' buffer, for snapshot_feed_whole(). */
 int watchlist_values_cap(void)
 {
     return VALUES_CAP;
@@ -1704,6 +1714,7 @@ int watchlist_serialize(unsigned char *out, size_t cap, const char *hash)
     memcpy(out, &hdr, sizeof(hdr));
     at = sizeof(hdr);
 
+    /* [WII] The table is kept unpacked (g_addr, g_size): packed here. */
     for (i = 0; i < g_count; i++, at += sizeof(unsigned int)) {
         unsigned int w = RA_WATCH_PACK(g_addr[i], g_size[i]);
         memcpy(out + at, &w, sizeof(unsigned int));
@@ -1817,6 +1828,7 @@ int watchlist_locate(const rc_memref_t *m, int *is_node)
 
 void watchlist_entry_info(int i, unsigned int *address, unsigned int *size, unsigned int *offset)
 {
+    /* [WII] unpacked already: see g_addr */
     *address = g_addr[i];
     *size = g_size[i];
     *offset = g_offset[i];
@@ -1891,7 +1903,7 @@ void watchlist_set_have_nodes(int have)
 uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_bytes,
                                rc_client_t *client)
 {
-    static int g_next;
+    static int g_next;              /* [WII] where the last answer was */
     int i, k;
 
     (void)client;

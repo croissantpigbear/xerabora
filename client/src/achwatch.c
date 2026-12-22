@@ -1,5 +1,5 @@
 /*
-  --watch-ach ID: prints an achievement's logic once its set is loaded,
+  [WII] New in this fork, for any console. --watch-ach ID: prints an achievement's logic once its set is loaded,
   then every frame its state, hit counts or a reset changes, with the
   values its conditions read. For finding out why an achievement did or
   did not unlock on a console.

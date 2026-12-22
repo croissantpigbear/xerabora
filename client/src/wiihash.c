@@ -1,5 +1,5 @@
 /*
-  RetroAchievements hashes of Wii disc images: ISO, and WBFS (split
+  [WII] New in this fork: RetroAchievements hashes of Wii disc images: ISO, and WBFS (split
   into .wbfs, .wbf1, .wbf2... when over 4 GB), the way USB Loader GX
   keeps them. rcheevos hashes the disc; this presents a WBFS file to it
   as the disc it holds, reading blocks the file left out as zeros.

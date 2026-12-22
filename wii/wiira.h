@@ -1,4 +1,4 @@
-/* wiira on the Wii: what the stub (a Gecko C0 code) and the agent (sent
+/* [new file] wiira on the Wii: what the stub (a Gecko C0 code) and the agent (sent
    by the PC, run by the stub) share. Nothing here belongs to one game. */
 #ifndef WIIRA_H
 #define WIIRA_H

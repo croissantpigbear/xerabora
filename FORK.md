@@ -10,9 +10,9 @@ port 18194 and the Wii has 46464.
 
 ## Finding the changes
 
-Every place where a file of xeRAbora's was changed has a comment that
-starts with `[WII]` and says what the change does and why. New files say so
-in their first lines.
+Every place where a file of xeRAbora's was changed has a comment with
+`[WII]` in it that says what the change does and why. New files say so in
+their first lines, with `[WII]` or `[new file]`.
 
     git grep -n '\[WII\]'                  every change
     git diff 407b8e7 -- client/src/main.c  one file against the original
@@ -72,9 +72,10 @@ A stock client needs `XERABORA_TEST_HOST` for the second: the line is in
 `client/src/ra.c`.
 
 Played on a real Wii, with unlocks: Mario Kart Wii, Xenoblade Chronicles,
-Super Mario Galaxy, Metroid Prime 3, Donkey Kong Country Returns. That was
-with earlier versions of this code; this fork itself has not been on a
-Wii yet.
+Super Mario Galaxy 1 and 2, Metroid Prime 3, Donkey Kong Country Returns, New
+Super Mario Bros. Wii, Epic Mickey and Mario Party 9. Super Smash Bros. Brawl
+is tracked, but no unlock has been seen in it yet. A PS2 has not been tried
+with this fork yet, only the comparison above.
 
 ## Known limits
 

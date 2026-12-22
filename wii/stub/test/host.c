@@ -1,4 +1,4 @@
-/* Runs the stub's own got_packet() (stub.c, built for the Wii's CPU) under
+/* [new file] Runs the stub's own got_packet() (stub.c, built for the Wii's CPU) under
    qemu-ppc: which agent ends up running, and from where.
      make -C wii/stub host-test */
 #include <stdio.h>

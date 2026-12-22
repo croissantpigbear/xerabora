@@ -66,6 +66,7 @@ RC_SRC := \
 	$(RC)/src/rc_util.c \
 	$(RC)/src/rc_version.c
 
+# [WII] The last line of SRC is ours. Android reads the list from here.
 SRC := src/main.c src/badge_data.c src/config.c src/console.c src/diag.c src/discord.c src/follow.c src/games.c src/hardcore.c \
        src/log.c \
        src/patch_data.c src/patches.c src/platform.c src/ra.c src/raweb.c src/snapshot.c src/sound.c \

@@ -1,4 +1,4 @@
-/* wiira stub: a Gecko C0 code, which USB Loader GX RA adds to every
+/* [new file] wiira stub: a Gecko C0 code, which USB Loader GX RA adds to every
    game it starts (data/binary/wiira_stub.bin there). Nothing in it
    belongs to one game.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Wii side end to end, with no Wii and no account: a stand-in
+"""[new file] The Wii side end to end, with no Wii and no account: a stand-in
 RetroAchievements server (fake_ra.py), the client, and a stand-in Wii
 (fake_wii.py) that moves pointers and values on a schedule. Every
 achievement of the test set but one must unlock; number 8 must be refused.

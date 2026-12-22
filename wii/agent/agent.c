@@ -1,4 +1,4 @@
-/* wiira agent: sent by the PC, run by the stub once a frame, from
+/* [new file] wiira agent: sent by the PC, run by the stub once a frame, from
    REGION + R_AGENT (linked there). Nothing in it belongs to one game.
 
    It starts with its own IOS requests through the IPC mailbox (ipc.h),

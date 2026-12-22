@@ -1,5 +1,5 @@
 /*
-  The Wii side, built from wii/ and embedded by tools/embed-wii.py: the
+  [WII] New in this fork: the Wii side, built from wii/ and embedded by tools/embed-wii.py: the
   agent the client sends to the stub.
 */
 #ifndef XERABORA_WII_DATA_H

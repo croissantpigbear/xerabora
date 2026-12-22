@@ -1,3 +1,4 @@
+# [new file]
 # Entry of the Gecko C0 code. The code handler runs it once a frame with
 # "mtlr r15; blrl": r15 is the address of this first instruction. After
 # we return it still needs r4 and r15, and its main loop keeps state in

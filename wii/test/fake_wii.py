@@ -1,4 +1,4 @@
-"""A stand-in for the Wii side (stub, then agent), following the rules in
+"""[new file] A stand-in for the Wii side (stub, then agent), following the rules in
 wii/stub/stub.c and wii/agent/agent.c, to check the PC side against
 them. Like the real one it takes one packet a frame and its socket holds
 only a few. Memory changes on a schedule so achievements can unlock.

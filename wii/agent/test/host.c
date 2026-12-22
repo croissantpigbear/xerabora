@@ -1,4 +1,4 @@
-/* Runs the agent's own list check and snapshot code (agent.c, built for
+/* [new file] Runs the agent's own list check and snapshot code (agent.c, built for
    the Wii's CPU) under qemu-ppc, on a list and memory that
    wii/test/fake_wii.py dumped (DUMP=frame), and compares the snapshot
    with the one fake_wii.py worked out.

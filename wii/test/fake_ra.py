@@ -1,4 +1,4 @@
-"""A stand-in RetroAchievements server for end-to-end tests: one login,
+"""[new file] A stand-in RetroAchievements server for end-to-end tests: one login,
 one Wii set, unlocks logged to stdout.
     fake_ra.py PORT"""
 import json, sys, urllib.parse

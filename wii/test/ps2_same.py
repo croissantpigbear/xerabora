@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shows that this fork leaves the PS2 alone: a stock xeRAbora and this one
+"""[new file] Shows that this fork leaves the PS2 alone: a stock xeRAbora and this one
 are given the same generated PS2 and PS1 sets, asked for the watch list as
 the PS2's agent asks (RAQ1, RAG1), and must answer with the same bytes.
 
