@@ -68,6 +68,10 @@ jobs:
         working-directory: client
         run: make xerabora && ./xerabora --help
 
+      # [WII] The Wii's side against stand-ins for a Wii and for RA's server.
+      - name: Wii end to end
+        run: python3 wii/test/run.py
+
       - name: Check the binary runs on any x86-64 CPU
         working-directory: client
         run: |
