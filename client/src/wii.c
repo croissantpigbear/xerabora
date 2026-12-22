@@ -28,6 +28,7 @@
 #include "raweb.h"
 #include "wiihash.h"
 #include "watchlist.h"
+#include "console.h"
 
 #define M_WBH1 0x57424831u
 #define M_WBQ1 0x57425131u /* a loader on the network looking for this PC */
@@ -44,6 +45,8 @@
 #define M_WBW1 0x57425731u /* the game got stuck: its threads */
 #define M_WBG1 0x57424731u /* USB Loader GX: what does RA have for these games? */
 #define M_WBP1 0x57425031u /* the answer: titles and progress */
+#define M_WBK1 0x57424B31u /* USB Loader GX: the disc it is about to start */
+#define M_WBV1 0x57425631u /* the answer: does RA know it? */
 #define M_WBI1 0x57424931u /* the agent looks for IOS_IoctlvAsync itself */
 
 #define PIECE 1024           /* agent and list bytes in one packet */
@@ -83,6 +86,11 @@ static struct known g_found[MAX_GAMES];
 static int g_nfound;
 static unsigned char g_ref[REF_LEN];
 static int g_have_ref;
+
+/* Images RA was asked about: an image's own hash, and RA's hash of that disc
+   (the same, or another where the image leaves part of the disc out). */
+static struct disc { char hash[33], ra[33]; } g_discs[MAX_GAMES];
+static int g_ndiscs;
 
 static int state_path(char *out, size_t size)
 {
@@ -133,6 +141,9 @@ void wii_init(void)
             id[6] = '\0';
             memcpy(g_found[g_nfound].id, id, 7);
             g_found[g_nfound++].ioctlv = a;
+        } else if (g_ndiscs < MAX_GAMES &&
+                   sscanf(line, "disc %32s %32s", g_discs[g_ndiscs].hash, g_discs[g_ndiscs].ra) == 2) {
+            g_ndiscs++;
         }
     }
     fclose(f);
@@ -154,6 +165,8 @@ static void state_save(void)
     }
     for (i = 0; i < g_nfound; i++)
         fprintf(f, "ioctlv %s %08x\n", g_found[i].id, g_found[i].ioctlv);
+    for (i = 0; i < g_ndiscs; i++)
+        fprintf(f, "disc %s %s\n", g_discs[i].hash, g_discs[i].ra);
     fclose(f);
 }
 
@@ -842,6 +855,104 @@ static void answer_list(sock_t sock, const struct sockaddr_in *to, const unsigne
     send_to(sock, to, out, 20 + n * LIST_ANS);
 }
 
+/* RA's hash for an image, from an earlier answer of RA's; NULL when it was
+   not asked. */
+static const char *disc_known(const char *hash)
+{
+    int i;
+
+    for (i = 0; i < g_ndiscs; i++)
+        if (strcmp(g_discs[i].hash, hash) == 0)
+            return g_discs[i].ra;
+    return NULL;
+}
+
+static void disc_remember(const char *hash, const char *ra)
+{
+    if (disc_known(hash) != NULL)
+        return;
+    if (g_ndiscs == MAX_GAMES) {        /* the oldest makes room */
+        memmove(g_discs, g_discs + 1, sizeof(g_discs) - sizeof(g_discs[0]));
+        g_ndiscs--;
+    }
+    snprintf(g_discs[g_ndiscs].hash, 33, "%s", hash);
+    snprintf(g_discs[g_ndiscs].ra, 33, "%s", ra);
+    g_ndiscs++;
+    state_save();
+}
+
+/* USB Loader GX RA says which disc it is about to start: "WBK1", version, ID
+   (8), revision, whether the image holds all that RA's hash covers, the hash
+   (16 bytes), the disc's title and the loader's (64 each). From here on that
+   is this ID's hash: a game swapped for another revision, or a changed copy,
+   is no longer taken for the one seen before. Only an image with parts left
+   out (a WBFS without the update partition) may stand for RA's hash of the
+   same region and revision; a whole one that RA does not know stays unknown.
+
+   "WBV1" back: version, ID (8), state (0: asking RA, wait; 1: RA knows it; 2:
+   the same disc, parts left out; 3: another version; 4: no set; 5: could not
+   be asked; 6: this version, but not a copy RA knows), RA's game, a text: the
+   versions RA has a set for. Asking RA blocks, as in answer_list(). */
+static void answer_disc(sock_t sock, const struct sockaddr_in *to, const unsigned char *p)
+{
+    unsigned char out[224];
+    char id[7], hash[33], ra[33], label[96], supported[200], t1[65], t2[65];
+    int rev = (int)be32(p + 16), whole = be32(p + 20) != 0, i, r = -1;
+    unsigned int state, game = 0;
+    const char *had, *known;
+
+    for (i = 0; i < 6; i++) {
+        id[i] = (char)p[8 + i];
+        if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'A' && id[i] <= 'Z')))
+            return;
+    }
+    id[6] = '\0';
+    for (i = 0; i < 16; i++)
+        snprintf(hash + 2 * i, 3, "%02x", p[24 + i]);
+    snprintf(t1, sizeof(t1), "%.64s", (const char *)p + 104);
+    snprintf(t2, sizeof(t2), "%.64s", (const char *)p + 40);
+    memset(out, 0, sizeof(out));
+    put32(out, M_WBV1);
+    put32(out + 4, 1);
+    memcpy(out + 8, id, 6);
+    supported[0] = '\0';
+
+    known = disc_known(hash);
+    if (known != NULL) {
+        state = strcmp(known, hash) == 0 ? 1 : 2;
+        console_remember_game(id, known);
+    } else {
+        had = console_hash_for(id);
+        if (raweb_have_credentials()) {
+            send_to(sock, to, out, 24);          /* state 0 */
+            r = wii_ra_check(id, rev, t1, t2, hash, ra, label, &game, supported, sizeof(supported));
+        }
+        if (r == 2 || (r == 1 && !whole)) {
+            state = r == 2 ? 1 : 2;
+            disc_remember(hash, ra);
+            console_remember_game(id, ra);
+            log_info("wii: %s is %s%s", id, label, r == 1 ? ", with parts left out of the image" : "");
+        } else {
+            state = r == 1 ? 6 : r == 0 ? 3 : r == -2 ? 4 : 5;
+            /* not asked: what --wii-hash found for a trimmed image stays */
+            if (r != -1 || whole || had == NULL)
+                console_remember_game(id, hash);
+            if (state == 3 || state == 6)
+                log_warn("wii: %s, revision %d: %s. RetroAchievements has a set for %s", id, rev,
+                         state == 3 ? "not a version it supports" : "not a copy it knows (modified, or a bad one)", supported);
+            else if (state == 4)
+                log_info("wii: RetroAchievements has no set for %s (%s)", id, t2);
+            else
+                log_info("wii: could not ask RetroAchievements about %s's disc%s", id,
+                         raweb_have_credentials() ? "" : ": no Web API key saved");
+        }
+    }
+    put32(out + 16, state);
+    put32(out + 20, game);
+    snprintf((char *)out + 24, sizeof(out) - 24, "%.198s", supported);
+    send_to(sock, to, out, sizeof(out));
+}
+
 int wii_serve(sock_t sock, const char *pkt, size_t len, const struct sockaddr_in *from,
               int list_ok, char *serial, size_t serial_size)
 {
@@ -891,6 +1002,11 @@ int wii_serve(sock_t sock, const char *pkt, size_t len, const struct sockaddr_in
                      inet_ntoa(from->sin_addr));
         else
             log_info("wii: USB Loader GX at %s asked where this PC is; told it", inet_ntoa(from->sin_addr));
+        return WII_HANDLED;
+    }
+
+    if (magic == M_WBK1 && len >= 168) {
+        answer_disc(sock, from, p);
         return WII_HANDLED;
     }
 

@@ -110,3 +110,27 @@ in memory. It does not carry the nodes' addresses: the client works them
 out from the values. For a *prior* slot it must know what the console
 saw, not what arrived, so the client puts the slot itself, in the agent's
 own memory, on the list.
+
+## Which disc it is
+
+Before USB Loader GX RA starts a game from the drive, it works out
+RetroAchievements' hash of it and sends `WBK1`: version (1), the game's ID (8),
+the disc's revision, 1 when the image holds all that is hashed (0: a WBFS
+without the update partition, a scrubbed disc), the hash (16 bytes), the disc's
+title and the loader's (64 each, zero-filled). The client answers `WBV1`: version
+(1), ID (8), state, RetroAchievements' number of the game, and the versions it
+has a set for as text (200).
+
+| State | |
+|---|---|
+| 0 | it is asking RetroAchievements; another answer follows |
+| 1 | RetroAchievements knows this disc |
+| 2 | the image leaves parts out; it stands for the disc of its region and revision |
+| 3 | RetroAchievements' set is for other versions |
+| 4 | no set for this game |
+| 5 | RetroAchievements could not be asked (no Web API key, no answer) |
+| 6 | a version it has a set for, but not a copy it knows |
+
+From then on that hash is the ID's (in state 2, RetroAchievements'), so no
+`--wii-hash` is needed, and a game replaced by another revision is noticed. The
+answers are kept in the config folder's `wii` file.

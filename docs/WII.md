@@ -27,13 +27,11 @@ Nintendont.
    then `make -C client` (macOS: Xcode's command-line tools; Linux: libcurl's
    development files). Start `client/xerabora`.
 2. On its page, in SETTINGS, sign in and save your Web API key.
-3. Let it learn the hashes of your games, with the drive in the computer:
-
-       client/xerabora --wii-hash /Volumes/USB/wbfs
-
-   Images installed without their update partition, USB Loader GX's
-   default, hash differently from the disc; with the key saved, the client
-   takes RetroAchievements' hash for the same disc.
+3. Nothing to do for your games: USB Loader GX RA tells the client which disc it
+   starts, and says before the game does when RetroAchievements has no set for
+   that version. The first start of each game takes a few seconds longer. (With
+   an older loader, or a disc in the drive, let the client learn the hashes
+   once: `client/xerabora --wii-hash /Volumes/USB/wbfs`.)
 4. Start a game. The loader finds the computer by itself. If it does not,
    set the address under Settings, RetroAchievements.
 

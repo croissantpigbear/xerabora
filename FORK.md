@@ -65,6 +65,7 @@ No console and no account needed; Python 3 and a built client:
     python3 wii/test/ps2_same.py STOCK_XERABORA generated PS2 and PS1 sets: this client and a stock one
                                                 must give the console the same watch list, byte for byte
     make -C wii/agent host-test                 the agent's own code under qemu-ppc
+    python3 wii/test/disc.py                    the loader saying which disc it starts
     make -C wii/stub host-test                  which agent the stub runs, under qemu-ppc
 
 A stock client needs `XERABORA_TEST_HOST` for the second: the line is in
