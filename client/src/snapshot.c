@@ -253,3 +253,35 @@ int snapshot_feed(const char *pkt, size_t len)
     watchlist_set_have_values(1);
     return 1;
 }
+
+/* [WII] A snapshot that came whole, values and node pairs, from a Wii:
+   wii.c has put its packets together. The same checks as above. */
+int snapshot_feed_whole(unsigned int sq, const unsigned char *vals, unsigned int bytes)
+{
+    if (bytes > (unsigned int)watchlist_values_cap())
+        return 0;
+    g_stats.count = (unsigned int)watchlist_count();
+    g_stats.parts = 1;
+    if (g_have_last && sq == g_last_sq) {
+        g_stats.dupes++;
+        return 0;
+    }
+    if ((int)bytes == watchlist_bytes()) {
+        watchlist_set_have_nodes(0);
+    } else if ((int)bytes == watchlist_snapshot_bytes()) {
+        watchlist_set_have_nodes(1);
+    } else {
+        g_stale = 1;
+        return 0;
+    }
+    g_stale = 0;
+    memcpy(watchlist_values(), vals, bytes);
+    if (g_have_last && sq > g_last_sq + 1)
+        g_stats.gaps += sq - g_last_sq - 1;
+    g_last_sq = sq;
+    g_have_last = 1;
+    g_stats.frames++;
+    g_stats.bytes = bytes;
+    watchlist_set_have_values(1);
+    return 1;
+}

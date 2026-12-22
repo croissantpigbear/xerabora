@@ -66,6 +66,19 @@ void watchlist_set_have_nodes(int have);
 
 int watchlist_have_nodes(void);
 
+/* [WII] Before a frame: what rcheevos takes for "before it last changed" is
+   made what the console has (Wii), where a list follows pointers from it. */
+void watchlist_match_priors(void);
+
+/* [WII] What the Wii agent has room for (wii/agent/agent.c). In WII_AGENT_ROOM
+   bytes (LIST_MAX): the list, then a word per node and two bytes per
+   address. A snapshot takes 8 packets of 1428 bytes at most. */
+#define WII_AGENT_ROOM    38048
+#define WII_AGENT_SNAP    11424
+#define WII_AGENT_ENTRIES 8192
+#define WII_AGENT_NODES   4096
+#define WII_AGENT_NEEDS(list, nodes, entries) ((((long)(list) + 3) & ~3L) + 4L * (nodes) + 2L * (entries))
+
 /* Where a memref's value sits in a snapshot: the entry index, or the
    node index with *is_node set. -1 when the console does not read it. */
 int watchlist_locate(const rc_memref_t *m, int *is_node);
@@ -74,5 +87,23 @@ void watchlist_entry_info(int i, unsigned int *address, unsigned int *size, unsi
 /* rc_client memory callback backed by the last snapshot. */
 uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_bytes,
                                rc_client_t *client);
+
+/* [WII] The rest of this file. The list for a Wii agent, big-endian (see watchlist.c). Returns the
+   bytes written, 0 when it does not fit. */
+int watchlist_serialize_wii(unsigned char *out, size_t cap);
+/* 1 when the loaded game's console reads memory big-endian. */
+int watchlist_is_be(void);
+
+/* The size of the buffer watchlist_values() returns. */
+int watchlist_values_cap(void);
+
+/* The achievements the last build cannot read, and the reason for each
+   (static strings). Returns how many; fills at most max. */
+int watchlist_unreadable(unsigned *ids, const char **why, int max);
+/* Bytes a Wii agent sends a frame for the last build: entries' values,
+   then each node's value. */
+int watchlist_compact_bytes(void);
+/* The chain step (an rc_memref_t) that stops unreadable achievement i. */
+const void *watchlist_unreadable_memref(int i);
 
 #endif

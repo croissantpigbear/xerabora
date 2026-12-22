@@ -1,4 +1,33 @@
+/*
+  [WII] What this fork changes in here. Every place is marked [WII].
+
+  For a Wii only (behind g_be, "the console is big-endian"):
+    - values are cut as big-endian numbers              term_cut_be
+    - bigger lists: 8192 addresses, 4096 chains, and a check of the room
+      the agent has in place of a fixed count           wii_room
+    - chains the PS2's nodes cannot say: arithmetic on two memory values,
+      divide, remainder, xor, any mask                  make_op
+    - pointers followed from the value of the frame before (delta) or
+      from before it last changed (prior)               delta_slot,
+                                                        watchlist_match_priors
+    - what achievements still to unlock and leaderboards read gets its
+      chains first, so that Rich Presence is what goes without when the
+      room runs out                                     build_nodes
+    - the list as the Wii's agent reads it              watchlist_serialize_wii
+
+  For every console:
+    - a {recall} with nothing remembered is 0, as rcheevos has it, and
+      arithmetic on constants alone is a constant       const_operand
+    - lookups go through a hash table, not a scan: Mario Kart Wii's list
+      took 15 seconds                                   pmap_...
+    - each achievement that cannot unlock keeps its reason
+                                                        WHY, watchlist_unreadable
+
+  The list a PS2 gets is the same, byte for byte: wii/test/ps2_same.py
+  compares it with a stock client's.
+*/
 #include "watchlist.h"
+#include "wii_data.h"       /* [WII] wii_agent_prev */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,23 +44,41 @@
 #include "rc_internal.h"
 #include "rc_runtime_types.h"
 
-static unsigned int g_watch[RA_WATCH_MAX];
-static unsigned int g_offset[RA_WATCH_MAX]; /* byte offset of each value in a snapshot */
+/* [WII] Each entry's address and size. A PS2 list packs them into one word
+   (RA_WATCH_PACK, 28-bit addresses); a Wii list needs 29 bits for MEM2
+   at 0x10000000, so they are kept apart here and packed on the way out.
+   A Wii list also holds more addresses than the PS2's. */
+#define WATCH_CAP (g_be ? WII_AGENT_ENTRIES : RA_WATCH_MAX)
+static uint32_t g_addr[WII_AGENT_ENTRIES];
+static uint8_t g_size[WII_AGENT_ENTRIES];
+static unsigned int g_offset[WII_AGENT_ENTRIES]; /* byte offset of each value in a snapshot */
+
+/* [WII] The console reads memory big-endian: Wii and GameCube. Pointer values
+   are then the 32-bit BE reads in a set, a byte of a wider value sits at
+   the other end, and there is no PS2 kseg mask to step over. */
+static int g_be = 0;
 static int g_count = 0;
 static int g_bytes = 0;
 
-static unsigned char g_values[RA_SNAP_MAX_BYTES];
+/* [WII] A Wii snapshot grows past a PS2's on the client side: its node pairs
+   are put together here from the values the agent sends. */
+#define VALUES_CAP (RA_SNAP_MAX_BYTES > 49152 ? RA_SNAP_MAX_BYTES : 49152) /* a Wii: 4096 chains of 8 */
+static unsigned char g_values[VALUES_CAP];
 static int g_have_values = 0;
 static int g_have_nodes = 0;
 
 /* The memref behind each entry, so a pointer chain can name its parent
    by index instead of matching addresses a second time. */
-static const rc_memref_t *g_direct_of[RA_WATCH_MAX];
+static const rc_memref_t *g_direct_of[WII_AGENT_ENTRIES];
 
 /* Pointer chains for the console, parents always before their children.
    g_node_of[i] is the memref node i serves. */
-static struct ra_node g_nodes[RA_NODE_MAX];
-static const rc_memref_t *g_node_of[RA_NODE_MAX];
+/* [WII] A Wii agent follows more chains than a PS2: Super Mario Galaxy's set
+   has over 500, Mario Kart Wii's over 2,048. Its real limit is room, not
+   a count: see wii_room(). */
+#define RA_NODE_MAX_WII 4096
+static struct ra_node g_nodes[RA_NODE_MAX_WII];
+static const rc_memref_t *g_node_of[RA_NODE_MAX_WII];
 static int g_node_count = 0;
 static int g_node_full = 0;
 static int g_node_cap = RA_NODE_MAX;
@@ -81,6 +128,12 @@ static int memsize_bytes(uint8_t size)
    fires. Disabling them would only hide that from the user. So they
    stay active, and their number is reported as "unsupported". */
 static int g_indirect = 0;
+/* [WII] The achievements that cannot unlock, and why, from the last build. */
+#define BAD_MAX 512
+static unsigned g_bad_id[BAD_MAX];
+static const char *g_bad_why[BAD_MAX];
+static const rc_memref_t *g_bad_mem[BAD_MAX];
+static int g_bad_n;
 
 /* Not every modified memref is a pointer chain. rcheevos also builds
    them for arithmetic between direct reads -- AddSource/SubSource
@@ -91,22 +144,85 @@ static int g_indirect = 0;
 
    Transformers: The Game showed the difference: 5 of 76 achievements
    use pointers, all 75 were being disabled. */
+/* [WII] Memref -> index, for node_index and direct_index: a Wii set has
+   thousands of each, and looking them up one by one made Mario Kart
+   Wii's list take 15 seconds. An entry is only a hint: the index is
+   checked against the table it names, so a stale one costs nothing. */
+#define PMAP_SIZE 32768 /* a power of two, over twice RA_NODE_MAX_WII and WII_AGENT_ENTRIES */
+struct pmap
+{
+    const void *key[PMAP_SIZE];
+    int val[PMAP_SIZE];
+    int used;
+};
+static struct pmap g_node_map, g_direct_map;
+
+static unsigned pmap_slot(const void *k)
+{
+    uintptr_t x = (uintptr_t)k;
+
+    x ^= x >> 17;
+    x *= 0x9E3779B1u;
+    return (unsigned)(x ^ (x >> 15)) & (PMAP_SIZE - 1);
+}
+
+static void pmap_clear(struct pmap *m)
+{
+    memset(m->key, 0, sizeof(m->key));
+    m->used = 0;
+}
+
+static void pmap_put(struct pmap *m, const void *k, int v)
+{
+    unsigned i = pmap_slot(k);
+
+    if (k == NULL)
+        return;
+    while (m->key[i] != NULL && m->key[i] != k)
+        i = (i + 1) & (PMAP_SIZE - 1);
+    if (m->key[i] == NULL) {
+        if (m->used >= PMAP_SIZE * 3 / 4)
+            return;            /* full: lookups fall back to a scan */
+        m->used++;
+    }
+    m->key[i] = k;
+    m->val[i] = v;
+}
+
+/* -1: not there; -2: the map is full and may not know. */
+static int pmap_get(const struct pmap *m, const void *k)
+{
+    unsigned i = pmap_slot(k);
+
+    while (m->key[i] != NULL) {
+        if (m->key[i] == k)
+            return m->val[i];
+        i = (i + 1) & (PMAP_SIZE - 1);
+    }
+    return m->used >= PMAP_SIZE * 3 / 4 ? -2 : -1;
+}
+
 static int node_index(const rc_memref_t *m)
 {
-    int i;
+    int i = pmap_get(&g_node_map, m);
 
-    for (i = 0; i < g_node_count; i++) {
-        if (g_node_of[i] == m)
-            return i;
-    }
-
+    if (i >= 0 && i < g_node_count && g_node_of[i] == m)
+        return i;
+    if (i == -2)
+        for (i = 0; i < g_node_count; i++)
+            if (g_node_of[i] == m)
+                return i;
     return -1;
 }
 
 static int direct_index(const rc_memref_t *m)
 {
-    int i;
+    int i = pmap_get(&g_direct_map, m);
 
+    if (i >= 0 && i < g_count && g_direct_of[i] == m)
+        return i;
+    if (i != -2)
+        return -1;
     for (i = 0; i < g_count; i++) {
         if (g_direct_of[i] == m)
             return i;
@@ -137,23 +253,299 @@ struct term
     unsigned width; /* bits used, 0 for all of them */
     uint32_t scale;
     uint32_t add;
+    int history;    /* [WII] not this frame's value but one of these: */
+#define HIST_LAST  1 /* the frame before's (a {delta} pointer) */
+#define HIST_PRIOR 2 /* the one before it last changed (a {prior} pointer) */
 };
+
+/* [WII] Wii lists only: a node may follow its parent's value from the frame
+   before. Bit 27 of the node word marks it, and its parent field is then
+   an index into the delta table: the entries and nodes whose last-frame
+   value the console keeps. */
+#define WII_NODE_DELTA (1u << 27)
+#define WII_DELTA_MAX 128
+static uint32_t g_delta[WII_DELTA_MAX]; /* bit 31: a node; else an entry. Bit 30: its prior
+                                           value, the next slot holding its last-frame one */
+#define WII_REF_PRIOR (1u << 30)
+static int g_delta_count;
+static const rc_memref_t *g_prior_of[WII_DELTA_MAX];  /* a prior slot's memref */
+static int g_prior_ent[WII_DELTA_MAX];  /* the entry reading that slot on the console; the next reads the next */
+
+/* [WII] Why the last chain step could not compile, for the log. */
+static const char *g_why;
+#define WHY(r) (g_why = (r), 0)
+
+/* [WII] Wii lists only: a node can be a sum of two terms rather than a read,
+   for an address worked out from two memory values (a table's base plus
+   an index times its stride). Bit 28 marks it: its word is the first
+   term (parent, shift, width, delta bit), scale that term's multiplier,
+   offset the constant. The node after it, bit 29, is the second term
+   the same way. Neither reads memory or adds to the snapshot; the first
+   one's value, 32 bits, is what nodes hanging off it use. */
+#define WII_NODE_VIRT  (1u << 28)
+#define WII_NODE_TERM2 (1u << 29)   /* on the second slot, with bit 28 clear */
+/* On the first slot, bits 29-31: the operation, A op B, where A is its
+   term plus its offset and B the second slot's term plus offset, or the
+   second slot's offset alone when it has bit 30 set (a constant). */
+#define WII_OP_ADD 0u
+#define WII_OP_MUL 1u
+#define WII_OP_DIV 2u
+#define WII_OP_MOD 3u
+#define WII_OP_AND 4u
+#define WII_OP_XOR 5u
+#define WII_TERM2_CONST (1u << 30)
+
+static int delta_slot(const struct term *x);
+
+/* [WII] The Wii agent's room: see watchlist.h. A node takes 8 bytes of
+   list, 12 with a scale other than 1. */
+static int g_wii_list;  /* the nodes' list bytes so far */
+static int g_wii_snap;  /* the nodes' snapshot bytes so far */
+
+static int wii_node_bytes(uint32_t scale, int is_const)
+{
+    return 8 + (!is_const && scale != 1 ? 4 : 0);
+}
+
+/* Whether nodes more nodes, list more list bytes and snap more snapshot
+   bytes still fit the agent. Always yes off the Wii. */
+static int wii_room(int nodes, int list, int snap)
+{
+    long need;
+
+    if (!g_be)
+        return 1;
+    need = WII_AGENT_NEEDS(16L + 4L * g_count + 4L + 4L * (g_delta_count + 2) + g_wii_list + list,
+                           g_node_count + nodes, g_count);
+    return need <= WII_AGENT_ROOM && g_bytes + g_wii_snap + snap <= WII_AGENT_SNAP;
+}
+
+/* [WII] A term's word, its delta read put in the delta table. -1 when full. */
+static long term_word(const struct term *x)
+{
+    unsigned idx = (unsigned)x->index;
+
+    if (x->history) {
+        int d = delta_slot(x);
+
+        if (d < 0)
+            return -1;
+        idx = (unsigned)d;
+    }
+    if (idx > 0x0FFF)
+        return -1;
+    return (long)(RA_NODE_PACK(idx, x->kind == TERM_NODE ? 1u : 0u, 4u, x->shift, x->width) |
+                  (x->history ? WII_NODE_DELTA : 0u));
+}
+
+static int node_index(const rc_memref_t *m);
+
+/* [WII] A op B as a node (b NULL: B is the constant k); its index, or -1. */
+static int make_op(const rc_memref_t *m, unsigned op, const struct term *a, const struct term *b, uint32_t k)
+{
+    long wa, wb = 0;
+    int at;
+
+    if (g_node_count + 2 > g_node_cap ||
+        !wii_room(2, wii_node_bytes(a->scale, 0) + (b != NULL ? wii_node_bytes(b->scale, 0) : 8), 0)) {
+        g_why = "too many pointer chains";
+        return -1;
+    }
+    wa = term_word(a);
+    if (b != NULL)
+        wb = term_word(b);
+    if (wa < 0 || wb < 0) {
+        g_why = "too many last-frame pointers";
+        return -1;
+    }
+    at = g_node_count;
+    g_nodes[at].w = (uint32_t)wa | WII_NODE_VIRT | (op << 29);
+    g_nodes[at].scale = a->scale;
+    g_nodes[at].offset = a->add;
+    g_node_of[at] = m;
+    pmap_put(&g_node_map, m, at);
+    if (b != NULL) {
+        g_nodes[at + 1].w = (uint32_t)wb | WII_NODE_TERM2;
+        g_nodes[at + 1].scale = b->scale;
+        g_nodes[at + 1].offset = b->add;
+    } else {
+        g_nodes[at + 1].w = WII_NODE_TERM2 | WII_TERM2_CONST;
+        g_nodes[at + 1].scale = 0;
+        g_nodes[at + 1].offset = k;
+    }
+    g_node_of[at + 1] = NULL;
+    g_node_count += 2;
+    g_wii_list += wii_node_bytes(a->scale, 0) + (b != NULL ? wii_node_bytes(b->scale, 0) : 8);
+    return at;
+}
+
+/* [WII] The whole value of operation node v as a term; 0 when v < 0. */
+static int op_term(int v, struct term *t)
+{
+    if (v < 0)
+        return 0;
+    memset(t, 0, sizeof(*t));
+    t->kind = TERM_NODE;
+    t->index = v;
+    t->stored = 4;
+    t->scale = 1;
+    return 1;
+}
+
+/* [WII] The delta table slot for the value x has a history of: the frame
+   before's, or (two slots) the one before it last changed. -1: full. */
+static int delta_slot(const struct term *x)
+{
+    int k;
+    uint32_t last = (x->kind == TERM_NODE ? 0x80000000u : 0) | (uint32_t)x->index;
+    uint32_t ref = x->history == HIST_PRIOR ? last | WII_REF_PRIOR : last;
+    int i;
+
+    for (i = 0; i < g_delta_count; i++)
+        if (g_delta[i] == ref)
+            return i;
+    if (ref == last) {
+        if (g_delta_count >= WII_DELTA_MAX)
+            return -1;
+        g_delta[g_delta_count++] = ref;
+        return i;
+    }
+    if (g_delta_count + 2 > WII_DELTA_MAX || g_count + 2 > WATCH_CAP || !wii_room(0, 16, 8))
+        return -1;
+    g_prior_of[i] = x->kind == TERM_NODE ? g_node_of[x->index] : g_direct_of[x->index];
+    g_prior_ent[i] = g_count;
+    g_delta[g_delta_count++] = ref;
+    g_delta[g_delta_count++] = last;
+    /* Both slots come back in the snapshot, read from the agent's own
+       memory. The console sees every frame and this side may not, so
+       here it goes by the console's. */
+    for (k = 0; k < 2; k++) {
+        g_addr[g_count] = wii_agent_prev + 4u * (unsigned)(i + k);
+        g_size[g_count] = 4;
+        g_offset[g_count] = (unsigned int)g_bytes;
+        g_direct_of[g_count++] = NULL;
+        g_bytes += 4;
+    }
+    return i;
+}
 
 static int compile_node(const rc_memref_t *m);
 
+/* [WII] An operand type that reads memory, whichever way. */
+static int is_read(uint8_t type)
+{
+    return type == RC_OPERAND_ADDRESS || type == RC_OPERAND_DELTA || type == RC_OPERAND_PRIOR ||
+           type == RC_OPERAND_BCD || type == RC_OPERAND_INVERTED;
+}
+
 /* The memref a {recall} operand reads. NULL for a remembered constant,
-   a delta or prior read, or a recall with nothing remembered. */
+   or a recall with nothing remembered. */
 static const rc_memref_t *recall_memref(const rc_operand_t *op)
 {
-    if (op->type != RC_OPERAND_RECALL || op->memref_access_type != RC_OPERAND_ADDRESS)
+    if (op->type != RC_OPERAND_RECALL || !is_read(op->memref_access_type))
         return NULL;
     return op->value.memref;
+}
+
+/* [WII] a op b, as rcheevos works it out on whole numbers. */
+static int const_op(uint8_t op, uint32_t a, uint32_t b, uint32_t *v)
+{
+    switch (op) {
+        case RC_OPERATOR_NONE:            *v = a; return 1;
+        case RC_OPERATOR_ADD:
+        case RC_OPERATOR_ADD_ACCUMULATOR: *v = a + b; return 1;
+        case RC_OPERATOR_SUB:
+        case RC_OPERATOR_SUB_ACCUMULATOR: *v = a - b; return 1;
+        case RC_OPERATOR_SUB_PARENT:      *v = b - a; return 1;
+        case RC_OPERATOR_MULT:            *v = a * b; return 1;
+        case RC_OPERATOR_DIV:             *v = b != 0 ? a / b : 0; return b != 0;
+        case RC_OPERATOR_MOD:             *v = b != 0 ? a % b : 0; return b != 0;
+        case RC_OPERATOR_AND:             *v = a & b; return 1;
+        case RC_OPERATOR_XOR:             *v = a ^ b; return 1;
+        default:                          return 0;
+    }
+}
+
+/* [WII] Arithmetic on 32-bit whole numbers. A sum that is remembered carries the
+   size of its last part (Remember with AddSource), but rcheevos does not
+   cut the sum to it: on the Wii any size but a float is a whole number. */
+static int whole_number(const rc_modified_memref_t *mm)
+{
+    return mm->memref.value.size == RC_MEMSIZE_32_BITS ||
+           (g_be && (mm->memref.value.type == RC_VALUE_TYPE_UNSIGNED || mm->memref.value.type == RC_VALUE_TYPE_SIGNED));
+}
+
+/* [WII] Whether an operand is the same number every frame, and which: a
+   constant, a remembered one, a {recall} with nothing remembered before
+   it (rcheevos takes 0), or arithmetic on those. */
+static int const_operand(const rc_operand_t *op, uint32_t *v)
+{
+    const rc_modified_memref_t *mm;
+    uint32_t a, b;
+
+    if (op->type == RC_OPERAND_CONST ||
+        (op->type == RC_OPERAND_RECALL && op->memref_access_type == RC_OPERAND_CONST)) {
+        *v = op->value.num;
+        return 1;
+    }
+    if (op->type == RC_OPERAND_RECALL && is_read(op->memref_access_type) && op->value.memref == NULL) {
+        *v = 0;
+        return 1;
+    }
+    if (op->type != RC_OPERAND_ADDRESS &&
+        !(op->type == RC_OPERAND_RECALL && op->memref_access_type == RC_OPERAND_ADDRESS))
+        return 0;
+    if (op->size != RC_MEMSIZE_32_BITS || op->value.memref == NULL ||
+        op->value.memref->value.memref_type != RC_MEMREF_TYPE_MODIFIED_MEMREF)
+        return 0;
+    mm = (const rc_modified_memref_t *)op->value.memref;
+    return whole_number(mm) && mm->modifier_type != RC_OPERATOR_INDIRECT_READ &&
+           const_operand(&mm->parent, &a) && const_operand(&mm->modifier, &b) &&
+           const_op(mm->modifier_type, a, b, v);
+}
+
+/* [WII] The same for a big-endian console: the stored value is read as a
+   big-endian number, so the first byte at the address is its top byte,
+   and only the big-endian sizes are this console's own. */
+static int term_cut_be(struct term *t, uint8_t size)
+{
+    unsigned n = 1, sub = 0, width = 0;
+
+    switch (size) {
+        case RC_MEMSIZE_8_BITS:     n = 1; break;
+        case RC_MEMSIZE_16_BITS_BE: n = 2; break;
+        case RC_MEMSIZE_24_BITS_BE: n = 3; break;
+        case RC_MEMSIZE_32_BITS_BE: n = 4; break;
+        case RC_MEMSIZE_LOW:        width = 4; break;
+        case RC_MEMSIZE_HIGH:       sub = 4; width = 4; break;
+        case RC_MEMSIZE_BIT_0:      sub = 0; width = 1; break;
+        case RC_MEMSIZE_BIT_1:      sub = 1; width = 1; break;
+        case RC_MEMSIZE_BIT_2:      sub = 2; width = 1; break;
+        case RC_MEMSIZE_BIT_3:      sub = 3; width = 1; break;
+        case RC_MEMSIZE_BIT_4:      sub = 4; width = 1; break;
+        case RC_MEMSIZE_BIT_5:      sub = 5; width = 1; break;
+        case RC_MEMSIZE_BIT_6:      sub = 6; width = 1; break;
+        case RC_MEMSIZE_BIT_7:      sub = 7; width = 1; break;
+        default:
+            return 0; /* little-endian, bit counts and float reads */
+    }
+    if ((int)n > t->stored)
+        return 0;
+    if (width == 0)
+        width = n * 8;
+
+    t->shift = (unsigned)(t->stored - (int)n) * 8 + sub;
+    t->width = (t->shift == 0 && width >= (unsigned)t->stored * 8) ? 0 : width;
+    return 1;
 }
 
 /* Which bits of the stored value an operand of this size uses. */
 static int term_cut(struct term *t, uint8_t size)
 {
     unsigned shift = 0, width;
+
+    if (g_be)
+        return term_cut_be(t, size);
 
     switch (size) {
         case RC_MEMSIZE_8_BITS:  width = 8; break;
@@ -179,11 +571,22 @@ static int term_cut(struct term *t, uint8_t size)
     return 1;
 }
 
+
+/* [WII] A memref of this size changes whenever any byte the console reads for
+   it does. */
+static int whole_size(uint8_t size)
+{
+    return size == RC_MEMSIZE_8_BITS || size == RC_MEMSIZE_16_BITS || size == RC_MEMSIZE_16_BITS_BE ||
+           size == RC_MEMSIZE_32_BITS || size == RC_MEMSIZE_32_BITS_BE;
+}
+
 /* Describes the operand a chain step hangs off. Returns 0 for what the
    console cannot compute: a delta or prior read,
    two memory values combined, division, a mask with holes. */
 static int resolve_operand(const rc_operand_t *op, struct term *t)
 {
+    rc_operand_t plain32, recalled;
+    int is_recall = op->type == RC_OPERAND_RECALL;
     const rc_memref_t *m;
     const rc_modified_memref_t *mm;
     struct term a, b;
@@ -191,24 +594,83 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
     memset(t, 0, sizeof(*t));
     t->scale = 1;
 
-    if (op->type == RC_OPERAND_RECALL && !g_with_recall)
-        return 0;
+    if (is_recall && !g_with_recall)
+        return WHY("a remembered value");
 
-    if (op->type == RC_OPERAND_CONST ||
-        (op->type == RC_OPERAND_RECALL && op->memref_access_type == RC_OPERAND_CONST)) {
+    if (const_operand(op, &t->add)) {
         t->kind = TERM_CONST;
-        t->add = op->value.num;
         return 1;
     }
 
-    if (op->type == RC_OPERAND_RECALL)
-        m = recall_memref(op);
-    else if (op->type == RC_OPERAND_ADDRESS)
+    /* [WII] What was remembered. An inverted or BCD read remembered as it is
+       comes back plain: rcheevos turns it round only where the operand
+       itself says so (rc_transform_operand_value). */
+    if (is_recall) {
+        recalled = *op;
+        recalled.type = op->memref_access_type == RC_OPERAND_DELTA || op->memref_access_type == RC_OPERAND_PRIOR
+                            ? op->memref_access_type : RC_OPERAND_ADDRESS;
+        op = &recalled;
+    }
+
+    if (op->type == RC_OPERAND_ADDRESS)
         m = op->value.memref;
-    else
-        return 0;
+    else if ((op->type == RC_OPERAND_DELTA || op->type == RC_OPERAND_PRIOR) && g_be) {
+        /* [WII] Followed from last frame's value, or from the one before it
+           last changed: the console keeps both for an entry or a node. */
+        rc_operand_t plain = *op;
+        int prior = op->type == RC_OPERAND_PRIOR;
+
+        plain.type = is_recall ? RC_OPERAND_RECALL : RC_OPERAND_ADDRESS;
+        plain.memref_access_type = RC_OPERAND_ADDRESS;
+        if (!resolve_operand(&plain, t))
+            return 0;
+        if (t->kind == TERM_CONST)
+            return prior ? WHY("a prior read of a constant") : 1;
+        if (t->history != 0)
+            return WHY("a last-frame value of a last-frame value");
+        /* Arithmetic can hide a change (a mask), so its prior is not the
+           arithmetic on the memory's prior; nor is a part of a value's
+           the part of the value's prior. */
+        if (prior && (!(t->kind == TERM_DIRECT ? t->index == direct_index(op->value.memref)
+                                               : t->index == node_index(op->value.memref)) ||
+                      (t->kind == TERM_NODE && (g_nodes[t->index].w & WII_NODE_VIRT))))
+            return WHY("a prior read of arithmetic");
+        if (prior && !whole_size(op->value.memref->value.size))
+            return WHY("a prior read of part of a value");
+        t->history = prior ? HIST_PRIOR : HIST_LAST;
+        return 1;
+    } else if (op->type == RC_OPERAND_INVERTED && g_be) {
+        /* [WII] ~v within the bits used: all ones minus v. */
+        struct term in;
+        rc_operand_t plain = *op;
+        unsigned bits;
+
+        plain.type = RC_OPERAND_ADDRESS;
+        if (!resolve_operand(&plain, &in))
+            return 0;
+        bits = in.width != 0 ? in.width : (unsigned)in.stored * 8 - in.shift;
+        *t = in;
+        t->scale = 0u - in.scale;
+        t->add = (bits >= 32 ? 0xFFFFFFFFu : ((1u << bits) - 1)) - in.add;
+        return 1;
+    } else
+        return WHY(op->type == RC_OPERAND_DELTA ? "a delta read" : op->type == RC_OPERAND_PRIOR ? "a prior read"
+                   : op->type == RC_OPERAND_BCD ? "a BCD read" : op->type == RC_OPERAND_FP ? "a float constant"
+                   : op->type == RC_OPERAND_INVERTED ? "an inverted read" : op->type == RC_OPERAND_FUNC ? "a function operand"
+                   : "an operand kind the console does not read");
     if (m == NULL)
-        return 0;
+        return WHY("no memory value");
+
+    /* [WII] A remembered value, or a value worked out by arithmetic, used
+       whole: rcheevos tags it 32-bit (little-endian), but it is a number,
+       not a read; on a big-endian console that is the whole value, as a
+       32-bit big-endian read of the same memory is. */
+    if (g_be && op->size == RC_MEMSIZE_32_BITS &&
+        (is_recall || m->value.memref_type == RC_MEMREF_TYPE_MODIFIED_MEMREF)) {
+        plain32 = *op;
+        plain32.size = RC_MEMSIZE_32_BITS_BE;
+        op = &plain32;
+    }
 
     /* A plain address, or a chain off a constant that went into the
        list as an entry. */
@@ -216,9 +678,9 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
         t->kind = TERM_DIRECT;
         t->index = direct_index(m);
         if (t->index < 0)
-            return 0;
-        t->stored = (int)RA_WATCH_SIZE(g_watch[t->index]);
-        return term_cut(t, op->size);
+            return WHY("an address not in the list");
+        t->stored = (int)g_size[t->index];
+        return term_cut(t, op->size) ? 1 : WHY("a read size the console does not cut (little-endian, bit count or float)");
     }
 
     mm = (const rc_modified_memref_t *)m;
@@ -229,16 +691,76 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
         if (t->index < 0)
             return 0;
         t->stored = (int)RA_NODE_SIZE(g_nodes[t->index].w);
-        return term_cut(t, op->size);
+        return term_cut(t, op->size) ? 1 : WHY("a read size the console does not cut (little-endian, bit count or float)");
+    }
+
+    /* [WII] An operation made into a node already. */
+    if (g_be && node_index(m) >= 0 && (g_nodes[node_index(m)].w & WII_NODE_VIRT)) {
+        t->kind = TERM_NODE;
+        t->index = node_index(m);
+        t->stored = 4;
+        return term_cut(t, op->size) ? 1 : WHY("a read size the console does not cut (little-endian, bit count or float)");
     }
 
     /* Arithmetic on the way to the address. */
-    if (mm->memref.value.size != RC_MEMSIZE_32_BITS)
-        return 0;
+    if (!whole_number(mm))
+        return WHY("arithmetic not on 32 bits");
     if (!resolve_operand(&mm->parent, &a) || !resolve_operand(&mm->modifier, &b))
         return 0;
-    if (a.kind != TERM_CONST && b.kind != TERM_CONST)
-        return 0;
+    /* [WII] Two memory values: an operation node. */
+    if (a.kind != TERM_CONST && b.kind != TERM_CONST) {
+        int v;
+        unsigned op = WII_OP_ADD;
+
+        if (!g_be)
+            return WHY("two memory values combined");
+        switch (mm->modifier_type) {
+            case RC_OPERATOR_ADD:
+            case RC_OPERATOR_ADD_ACCUMULATOR:
+                break;
+            case RC_OPERATOR_MULT: op = WII_OP_MUL; break;
+            case RC_OPERATOR_DIV:  op = WII_OP_DIV; break;
+            case RC_OPERATOR_MOD:  op = WII_OP_MOD; break;
+            case RC_OPERATOR_AND:  op = WII_OP_AND; break;
+            case RC_OPERATOR_XOR:  op = WII_OP_XOR; break;
+            case RC_OPERATOR_SUB_PARENT: {
+                struct term c = a;
+                a = b;
+                b = c;
+            }
+                /* fallthrough */
+            case RC_OPERATOR_SUB:
+            case RC_OPERATOR_SUB_ACCUMULATOR:
+                b.scale = 0u - b.scale;
+                b.add = 0u - b.add;
+                break;
+            default:
+                return WHY("two memory values combined by an operator the console does not compute");
+        }
+        v = make_op(m, op, &a, &b, 0);
+        return op_term(v, t);
+    }
+
+    /* [WII] A value and a constant, where the console's linear terms cannot
+       say it: divide, remainder, xor, a mask with holes or after
+       other arithmetic. */
+    if (g_be && a.kind != TERM_CONST && b.kind == TERM_CONST) {
+        unsigned op = 99;
+
+        switch (mm->modifier_type) {
+            case RC_OPERATOR_DIV: op = WII_OP_DIV; break;
+            case RC_OPERATOR_MOD: op = WII_OP_MOD; break;
+            case RC_OPERATOR_XOR: op = WII_OP_XOR; break;
+            case RC_OPERATOR_AND:
+                if (a.scale != 1 || a.add != 0 || b.add == 0 || (b.add & (b.add + 1)) != 0)
+                    op = WII_OP_AND;
+                break;
+            default:
+                break;
+        }
+        if (op != 99)
+            return op_term(make_op(m, op, &a, NULL, b.add), t);
+    }
 
     switch (mm->modifier_type) {
         case RC_OPERATOR_MULT:
@@ -287,11 +809,11 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
             unsigned bits = 0, have;
 
             if (b.kind != TERM_CONST || a.kind == TERM_CONST || a.scale != 1 || a.add != 0)
-                return 0;
-            if ((mask & RA_PS2_RAM_MASK) == RA_PS2_RAM_MASK)
+                return WHY("a mask after other arithmetic");
+            if (!g_be && (mask & RA_PS2_RAM_MASK) == RA_PS2_RAM_MASK)
                 break;
             if (mask == 0 || (mask & (mask + 1)) != 0)
-                return 0;
+                return WHY("a mask with holes");
             while (mask != 0) {
                 bits++;
                 mask >>= 1;
@@ -303,7 +825,7 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
         }
 
         default:
-            return 0;
+            return WHY("an operator the console does not compute (divide, xor, shift...)");
     }
 
     *t = a;
@@ -330,31 +852,99 @@ static int compile_node(const rc_memref_t *m)
     if (mm->modifier_type != RC_OPERATOR_INDIRECT_READ)
         return -1;
     if (mm->modifier.type != RC_OPERAND_CONST)
-        return -1;
+        return (g_why = "an offset read from memory"), -1;
 
     /* A constant base is a fixed address: an entry, not a node. */
-    if (!resolve_operand(&mm->parent, &t) || t.kind == TERM_CONST)
+    if (!resolve_operand(&mm->parent, &t))
         return -1;
+    if (t.kind == TERM_CONST)
+        return (g_why = "a constant base"), -1;
     if (t.index > 0x0FFF)
         return -1;
+    /* [WII] The parent is then a delta table slot. */
+    if (t.history) {
+        int d = delta_slot(&t);
 
-    if (g_node_count >= g_node_cap) {
+        if (d < 0)
+            return (g_why = "too many last-frame pointers"), -1;
+        t.index = d;
+    }
+
+    size = memsize_bytes(rc_memref_shared_size(mm->memref.value.size));
+    if (g_node_count >= g_node_cap || !wii_room(1, wii_node_bytes(t.scale, 0), size)) {
         /* Once, not once per chain: a big set has hundreds. */
+        g_why = "too many pointer chains";
         if (!g_node_full) {
             g_node_full = 1;
-            log_warn("more than %d pointer chains in this set; the rest stay unsupported", g_node_cap);
+            if (g_be)
+                log_warn("more pointer chains in this set than the console has room for (%d fit); "
+                         "the rest stay unsupported", g_node_count);
+            else
+                log_warn("more than %d pointer chains in this set; the rest stay unsupported", g_node_cap);
         }
         return -1;
     }
 
-    size = memsize_bytes(rc_memref_shared_size(mm->memref.value.size));
     at = g_node_count++;
+    g_wii_list += wii_node_bytes(t.scale, 0);
+    g_wii_snap += size;
     g_nodes[at].w = RA_NODE_PACK((unsigned int)t.index, t.kind == TERM_NODE ? 1u : 0u,
-                                 (unsigned int)size, t.shift, t.width);
+                                 (unsigned int)size, t.shift, t.width) | (t.history ? WII_NODE_DELTA : 0u);
     g_nodes[at].offset = t.add + mm->modifier.value.num;
     g_nodes[at].scale = t.scale;
     g_node_of[at] = m;
+    pmap_put(&g_node_map, m, at);
     return at;
+}
+
+/* [WII] Every memref a condition set reads directly, into map. */
+static void mark_condsets(const rc_condset_t *cs, int alt_chain, struct pmap *map)
+{
+    for (; cs != NULL; cs = alt_chain ? cs->next : NULL) {
+        const rc_condition_t *c;
+
+        for (c = cs->conditions; c != NULL; c = c->next) {
+            if (rc_operand_is_memref(&c->operand1))
+                pmap_put(map, c->operand1.value.memref, 1);
+            if (rc_operand_is_memref(&c->operand2))
+                pmap_put(map, c->operand2.value.memref, 1);
+        }
+    }
+}
+
+static void mark_trigger(const rc_trigger_t *t, struct pmap *map)
+{
+    if (t == NULL)
+        return;
+    mark_condsets(t->requirement, 0, map);
+    mark_condsets(t->alternative, 1, map);
+}
+
+/* [WII] What memref_needed() says yes to, all at once: what achievements
+   still to unlock and leaderboards read. */
+static void mark_needed(rc_client_t *client, struct pmap *map)
+{
+    rc_client_subset_info_t *subset;
+
+    for (subset = client->game->subsets; subset != NULL; subset = subset->next) {
+        rc_client_achievement_info_t *a = subset->achievements;
+        rc_client_achievement_info_t *a_end = a + subset->public_.num_achievements;
+        rc_client_leaderboard_info_t *l = subset->leaderboards;
+        rc_client_leaderboard_info_t *l_end = l + subset->public_.num_leaderboards;
+
+        for (; a < a_end; a++)
+            if (a->trigger != NULL && a->public_.state == RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE)
+                mark_trigger(a->trigger, map);
+        for (; l < l_end; l++) {
+            if (l->lboard == NULL)
+                continue;
+            mark_trigger(&l->lboard->start, map);
+            mark_trigger(&l->lboard->cancel, map);
+            mark_trigger(&l->lboard->submit, map);
+            if (l->lboard->value.conditions != NULL)
+                mark_condsets(l->lboard->value.conditions, 1, map);
+        }
+    }
 }
 
 /* Every pointer chain in the set, in dependency order: the chains
@@ -367,26 +957,69 @@ static void build_nodes(rc_client_t *client)
 
     g_node_count = 0;
     g_node_full = 0;
-    g_node_cap = client->game->public_.console_id == RC_CONSOLE_PLAYSTATION ? RA_NODE_MAX_PS1 : RA_NODE_MAX;
+    g_delta_count = 0;
+    g_wii_list = 0;
+    g_wii_snap = 0;
+    pmap_clear(&g_node_map);
+    g_node_cap = client->game->public_.console_id == RC_CONSOLE_PLAYSTATION ? RA_NODE_MAX_PS1
+               : client->game->public_.console_id == RC_CONSOLE_WII ? RA_NODE_MAX_WII
+               : RA_NODE_MAX;
 
-    for (pass = 0; pass < 2; pass++) {
-        g_with_recall = pass;
-        for (ml = &pool->modified_memrefs; ml != NULL; ml = ml->next) {
-            uint16_t k;
+    /* [WII] What achievements still to unlock and leaderboards read comes
+       first, so that when the console's room runs out it is rich
+       presence and finished achievements that go without. For a Wii only:
+       elsewhere every chain counts as needed, which is the order of the
+       pool, as ever. */
+    {
+        size_t total = 0, at;
+        unsigned char *needed;
 
-            for (k = 0; k < ml->count; k++)
-                compile_node(&ml->items[k].memref);
+        for (ml = &pool->modified_memrefs; ml != NULL; ml = ml->next)
+            total += ml->count;
+        needed = (unsigned char *)calloc(total ? total : 1, 1);
+        if (needed != NULL) {
+            static struct pmap used;   /* what achievements and leaderboards read */
+
+            pmap_clear(&used);
+            mark_needed(client, &used);
+            at = 0;
+            for (ml = &pool->modified_memrefs; ml != NULL; ml = ml->next) {
+                uint16_t k;
+
+                for (k = 0; k < ml->count; k++, at++)
+                    needed[at] = !g_be || pmap_get(&used, &ml->items[k].memref) != -1;
+            }
         }
+        for (pass = 0; pass < 4; pass++) {
+            int want_needed = pass < 2;
+
+            g_with_recall = pass & 1;
+            at = 0;
+            for (ml = &pool->modified_memrefs; ml != NULL; ml = ml->next) {
+                uint16_t k;
+
+                for (k = 0; k < ml->count; k++, at++) {
+                    const rc_memref_t *m = &ml->items[k].memref;
+
+                    if ((needed != NULL && needed[at] != want_needed) || (needed == NULL && !want_needed) ||
+                        node_index(m) >= 0)
+                        continue;
+                    compile_node(m);
+                }
+            }
+        }
+        free(needed);
     }
     g_with_recall = 0;
 
     /* Each node costs eight bytes in every snapshot. Over the ceiling
        the whole set would be refused, which would cost the game its
        telemetry as well, so the chains go and the direct reads stay. */
-    if (g_bytes + g_node_count * RA_NODE_PAIR_BYTES > RA_SNAP_MAX_BYTES) {
+    if (g_bytes + g_node_count * RA_NODE_PAIR_BYTES > (g_be ? VALUES_CAP : RA_SNAP_MAX_BYTES)) {
         log_warn("%d pointer chains do not fit in a snapshot with %d bytes of direct reads; dropping them",
                  g_node_count, g_bytes);
         g_node_count = 0;
+        g_delta_count = 0;
     }
 
     if (g_node_count > 0)
@@ -396,6 +1029,8 @@ static void build_nodes(rc_client_t *client)
 
 /* An achievement is unsupported when it reads through a chain that did
    not compile. A chain that did is served like any other address. */
+static const rc_memref_t *g_bad; /* [WII] the chain step memref_unsupported found */
+
 static int memref_unsupported(const rc_memref_t *m)
 {
     const rc_modified_memref_t *mm;
@@ -404,8 +1039,13 @@ static int memref_unsupported(const rc_memref_t *m)
         return 0;
 
     mm = (const rc_modified_memref_t *)m;
-    if (mm->modifier_type == RC_OPERATOR_INDIRECT_READ)
-        return node_index(m) < 0 && direct_index(m) < 0;
+    if (mm->modifier_type == RC_OPERATOR_INDIRECT_READ) {
+        if (node_index(m) < 0 && direct_index(m) < 0) {
+            g_bad = m;
+            return 1;
+        }
+        return 0;
+    }
 
     if (rc_operand_is_memref(&mm->parent) && memref_unsupported(mm->parent.value.memref))
         return 1;
@@ -426,37 +1066,73 @@ static void count_indirect(rc_client_t *client)
     int chained = 0;
 
     g_indirect = 0;
+    g_bad_n = 0;
 
     for (subset = game->subsets; subset != NULL; subset = subset->next) {
         rc_client_achievement_info_t *a = subset->achievements;
         rc_client_achievement_info_t *a_end = a + subset->public_.num_achievements;
 
         for (; a < a_end; a++) {
-            rc_modified_memref_list_t *ml;
             int bad = 0, good = 0;
 
             if (a->trigger == NULL)
                 continue;
 
-            for (ml = &game->runtime.memrefs->modified_memrefs; ml != NULL; ml = ml->next) {
-                uint16_t k;
+            /* [WII] The chains its conditions read: the same ones as
+               rc_trigger_contains_memref over the whole pool, without
+               going through the pool once per achievement. */
+            {
+                const rc_condset_t *cs;
+                int pass;
 
-                for (k = 0; k < ml->count; k++) {
-                    rc_memref_t *memref = &ml->items[k].memref;
+                for (pass = 0; pass < 2; pass++)
+                for (cs = pass == 0 ? a->trigger->requirement : a->trigger->alternative; cs != NULL;
+                     cs = pass == 0 ? NULL : cs->next) {
+                    const rc_condition_t *c;
 
-                    if (!rc_trigger_contains_memref(a->trigger, memref))
-                        continue;
+                    for (c = cs->conditions; c != NULL; c = c->next) {
+                        const rc_operand_t *op[2] = {&c->operand1, &c->operand2};
+                        int o;
 
-                    if (memref_unsupported(memref))
-                        bad = 1;
-                    else if (node_index(memref) >= 0)
-                        good = 1;
+                        for (o = 0; o < 2; o++) {
+                            const rc_memref_t *memref;
+
+                            if (!rc_operand_is_memref(op[o]))
+                                continue;
+                            memref = op[o]->value.memref;
+                            if (memref->value.memref_type != RC_MEMREF_TYPE_MODIFIED_MEMREF)
+                                continue;
+                            if (memref_unsupported(memref))
+                                bad = 1;
+                            else if (node_index(memref) >= 0)
+                                good = 1;
+                        }
+                    }
                 }
             }
 
-            if (bad)
-                log_trace("achievement %u \"%s\" reads through a chain the console cannot follow; it cannot unlock here",
-                          a->public_.id, a->public_.title);
+            if (bad) {
+                /* [WII] Compile the step again for the reason, as the build's
+                   second pass did (remembered values on): it adds nothing. */
+                g_why = NULL;
+                g_with_recall = 1;
+                compile_node(g_bad);
+                g_with_recall = 0;
+                if (g_why == NULL)
+                    g_why = "a chain step the console cannot follow";
+                /* Said out loud for a Wii, whose player cannot check a
+                   game from a menu; in the trace for a PS2, as before. */
+                if (g_be)
+                    log_info("  cannot unlock here: %u \"%s\" (%s)", a->public_.id, a->public_.title, g_why);
+                else
+                    log_trace("achievement %u \"%s\" reads through a chain the console cannot follow; "
+                              "it cannot unlock here (%s)", a->public_.id, a->public_.title, g_why);
+                if (g_bad_n < BAD_MAX) {
+                    g_bad_id[g_bad_n] = a->public_.id;
+                    g_bad_mem[g_bad_n] = g_bad;
+                    g_bad_why[g_bad_n++] = g_why;
+                }
+            }
             else if (good)
                 log_trace("achievement %u \"%s\" reads through a pointer the console follows",
                           a->public_.id, a->public_.title);
@@ -624,6 +1300,8 @@ static void count_unread(rc_client_t *client, struct watch_survey *out)
     uint32_t *seen;
     int total = 0, nseen = 0, i;
 
+    if (g_be)           /* [WII] */
+        return; /* the PS2's scratchpad and kernel RAM; the Wii survey checks its own map */
     for (ml = &client->game->runtime.memrefs->memrefs; ml != NULL; ml = ml->next)
         total += ml->count;
     seen = calloc((size_t)(total > 0 ? total : 1), sizeof(*seen));
@@ -792,7 +1470,7 @@ void watchlist_log_survey(rc_client_t *client)
              game != NULL && game->title != NULL ? game->title : "?", game != NULL ? game->id : 0,
              s.achievements, s.locked, s.leaderboards);
     log_info("survey: whole set: %d addresses (ceiling %d), %d bytes direct, %d chains (%d compile, ceiling %d), snapshot %d bytes (ceiling %d), %d parts of %d",
-             s.entries, RA_WATCH_MAX, s.bytes, s.chains, s.chains_ok, RA_NODE_MAX,
+             s.entries, WATCH_CAP, s.bytes, s.chains, s.chains_ok, RA_NODE_MAX,
              s.snapshot, RA_SNAP_MAX_BYTES, parts_for(s.snapshot), RA_SNAP_CHUNK_BYTES);
     log_info("survey: locked + leaderboards: %d addresses, %d bytes direct, %d chains (%d compile), snapshot %d bytes, %d parts",
              s.need_entries, s.need_bytes, s.need_chains, s.need_chains_ok,
@@ -817,14 +1495,80 @@ const char *watchlist_last_error(void)
     return g_build_error;
 }
 
+/* [WII] Every memref that arithmetic or a chain uses, into map. */
+static void mark_followed(const rc_memrefs_t *pool, struct pmap *map)
+{
+    const rc_modified_memref_list_t *l;
+
+    pmap_clear(map);
+    for (l = &pool->modified_memrefs; l != NULL; l = l->next) {
+        uint16_t k;
+
+        for (k = 0; k < l->count; k++) {
+            const rc_operand_t *op[2] = {&l->items[k].parent, &l->items[k].modifier};
+            int o;
+
+            for (o = 0; o < 2; o++) {
+                const rc_memref_t *m = op[o]->type == RC_OPERAND_RECALL ? recall_memref(op[o])
+                                       : rc_operand_is_memref(op[o]) ? op[o]->value.memref : NULL;
+                if (m != NULL)
+                    pmap_put(map, m, 1);
+            }
+        }
+    }
+}
+
+/* Adds each chain off a constant as an entry. One that does not fit is
+   left out and reads as zero. ([WII] Out of watchlist_build(), which on a
+   Wii calls it first.) */
+static void add_constant_chains(const rc_memrefs_t *pool, int *count, int *bytes)
+{
+    const rc_modified_memref_list_t *mml;
+    int n = *count, off = *bytes;
+
+    for (mml = &pool->modified_memrefs; mml != NULL; mml = mml->next) {
+        uint16_t k;
+
+        for (k = 0; k < mml->count; k++) {
+            const rc_modified_memref_t *mm = &mml->items[k];
+            uint32_t addr;
+            int b;
+
+            if (mm->modifier_type != RC_OPERATOR_INDIRECT_READ ||
+                mm->modifier.type != RC_OPERAND_CONST || !const_operand(&mm->parent, &addr))
+                continue;
+
+            addr += mm->modifier.value.num;
+            b = memsize_bytes(rc_memref_shared_size(mm->memref.value.size));
+            if (addr > (g_be ? 0x1FFFFFFFu : 0x0FFFFFFFu) || n >= WATCH_CAP || off + b > RA_SNAP_MAX_BYTES)
+                continue;
+
+            g_addr[n] = addr;
+            g_size[n] = (uint8_t)b;
+            g_offset[n] = (unsigned int)off;
+            g_direct_of[n] = &mm->memref;
+            pmap_put(&g_direct_map, &mm->memref, n);
+            off += b;
+            n++;
+        }
+    }
+    *count = n;
+    *bytes = off;
+}
+
 int watchlist_build(rc_client_t *client)
 {
     rc_memrefs_t *pool;
     rc_memref_list_t *ml;
-    int off = 0, n = 0;
+    int off = 0, n = 0, pass;
+    static struct pmap followed;
 
     g_count = 0;
     g_bytes = 0;
+    pmap_clear(&g_direct_map);
+    g_be = client != NULL && client->game != NULL &&
+           (client->game->public_.console_id == RC_CONSOLE_WII ||
+            client->game->public_.console_id == RC_CONSOLE_GAMECUBE);
     g_have_values = 0;
     g_have_nodes = 0;
     g_node_count = 0;
@@ -842,6 +1586,13 @@ int watchlist_build(rc_client_t *client)
         return 0;
     }
 
+    /* [WII] On the Wii the addresses that chains start from go first: a node
+       can only name one of the first 4096. */
+    if (g_be) {
+        add_constant_chains(pool, &n, &off);
+        mark_followed(pool, &followed);
+    }
+    for (pass = 0; pass < (g_be ? 2 : 1); pass++)
     for (ml = &pool->memrefs; ml != NULL; ml = ml->next) {
         uint16_t k;
 
@@ -849,14 +1600,16 @@ int watchlist_build(rc_client_t *client)
             rc_memref_t *m = &ml->items[k];
             int b = memsize_bytes(rc_memref_shared_size(m->value.size));
 
-            if (n >= RA_WATCH_MAX) {
+            if (g_be && (pmap_get(&followed, m) != -1) != (pass == 0))
+                continue;
+            if (n >= WATCH_CAP) {
                 struct watch_survey sv;
 
-                log_warn("more than %d addresses, the watch list does not fit", RA_WATCH_MAX);
+                log_warn("more than %d addresses, the watch list does not fit", WATCH_CAP);
                 watchlist_log_survey(client);
                 watchlist_survey(client, &sv);
                 snprintf(g_build_error, sizeof(g_build_error),
-                         "Set too big: %d addresses, the ceiling is %d", sv.entries, RA_WATCH_MAX);
+                         "Set too big: %d addresses, the ceiling is %d", sv.entries, WATCH_CAP);
                 return 0;
             }
             if (off + b > RA_SNAP_MAX_BYTES) {
@@ -870,44 +1623,20 @@ int watchlist_build(rc_client_t *client)
                 return 0;
             }
 
-            g_watch[n] = RA_WATCH_PACK(m->address, (unsigned int)b);
+            if (!g_be && m->address > 0x0FFFFFFFu)
+                continue;                 /* beyond what a PS2 entry packs */
+            g_addr[n] = m->address;
+            g_size[n] = (uint8_t)b;
             g_offset[n] = (unsigned int)off;
             g_direct_of[n] = m;
+            pmap_put(&g_direct_map, m, n);
             off += b;
             n++;
         }
     }
 
-    /* Adds each chain off a constant as an entry. One that does not
-       fit is left out and reads as zero. */
-    {
-        rc_modified_memref_list_t *mml;
-
-        for (mml = &pool->modified_memrefs; mml != NULL; mml = mml->next) {
-            uint16_t k;
-
-            for (k = 0; k < mml->count; k++) {
-                const rc_modified_memref_t *mm = &mml->items[k];
-                uint32_t addr;
-                int b;
-
-                if (mm->modifier_type != RC_OPERATOR_INDIRECT_READ ||
-                    mm->parent.type != RC_OPERAND_CONST || mm->modifier.type != RC_OPERAND_CONST)
-                    continue;
-
-                addr = mm->parent.value.num + mm->modifier.value.num;
-                b = memsize_bytes(rc_memref_shared_size(mm->memref.value.size));
-                if (addr > 0x0FFFFFFFu || n >= RA_WATCH_MAX || off + b > RA_SNAP_MAX_BYTES)
-                    continue;
-
-                g_watch[n] = RA_WATCH_PACK(addr, (unsigned int)b);
-                g_offset[n] = (unsigned int)off;
-                g_direct_of[n] = &mm->memref;
-                off += b;
-                n++;
-            }
-        }
-    }
+    if (!g_be)
+        add_constant_chains(pool, &n, &off);
 
     if (n == 0) {
         log_warn("the achievement set has no direct memory reads");
@@ -937,6 +1666,11 @@ int watchlist_bytes(void)
 int watchlist_node_count(void)
 {
     return g_node_count;
+}
+
+int watchlist_values_cap(void)
+{
+    return VALUES_CAP;
 }
 
 int watchlist_snapshot_bytes(void)
@@ -970,8 +1704,10 @@ int watchlist_serialize(unsigned char *out, size_t cap, const char *hash)
     memcpy(out, &hdr, sizeof(hdr));
     at = sizeof(hdr);
 
-    for (i = 0; i < g_count; i++, at += sizeof(unsigned int))
-        memcpy(out + at, &g_watch[i], sizeof(unsigned int));
+    for (i = 0; i < g_count; i++, at += sizeof(unsigned int)) {
+        unsigned int w = RA_WATCH_PACK(g_addr[i], g_size[i]);
+        memcpy(out + at, &w, sizeof(unsigned int));
+    }
 
     if (g_node_count > 0) {
         nhdr.magic = RA_NODE_MAGIC;
@@ -992,6 +1728,81 @@ int watchlist_serialize(unsigned char *out, size_t cap, const char *hash)
     return (int)need;
 }
 
+/* ---- [WII] The list for a Wii agent ---------------------------------- */
+
+static void put_be32(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);
+    p[3] = (unsigned char)v;
+}
+
+/* The list for a Wii agent: the same entries and nodes, big-endian, an
+   entry packed as size << 29 | address (29 bits: MEM2 starts at
+   0x10000000).
+
+     u32 'RAWC', count, bytes (direct values), nodes
+     u32 entries[count]
+     u32 deltas, then u32 ref[deltas]   the values kept from the frame
+                                        before (bit 31: a node), for
+                                        nodes with bit 27 set
+     nodes: u32 w, offset, then scale only when w has bit 26 set
+
+   A node's width (bits 21-26 in xeRAbora's RAWL) takes 5 bits here: 32
+   bits whole is width 0, as it means the same.
+
+   The snapshot it sends back has the layout of a PS2 one: the direct
+   values, raw, then per node the address it read (little-endian, as the
+   client reads pairs) and the raw bytes there. */
+static uint32_t wii_wire_w(uint32_t w, int scaled)
+{
+    uint32_t width = (w >> 21) & 63;
+
+    if (width >= 32)
+        width = 0;
+    return (w & ~(63u << 21)) | (width << 21) | (scaled ? 1u << 26 : 0u);
+}
+
+int watchlist_serialize_wii(unsigned char *out, size_t cap)
+{
+    size_t need = 16 + (size_t)g_count * 4 + 4 + (size_t)g_delta_count * 4, at = 16;
+    int i;
+
+    for (i = 0; i < g_node_count; i++)
+        need += (size_t)wii_node_bytes(g_nodes[i].scale, (g_nodes[i].w & (WII_NODE_TERM2 | WII_TERM2_CONST)) ==
+                                                         (WII_NODE_TERM2 | WII_TERM2_CONST));
+    if (g_count == 0 || need > cap)
+        return 0;
+    put_be32(out, 0x52415743u);   /* "RAWC" */
+    put_be32(out + 4, (uint32_t)g_count);
+    put_be32(out + 8, (uint32_t)g_bytes);
+    put_be32(out + 12, (uint32_t)g_node_count);
+    for (i = 0; i < g_count; i++, at += 4)
+        put_be32(out + at, ((uint32_t)g_size[i] << 29) | (g_addr[i] & 0x1FFFFFFFu));
+    put_be32(out + at, (uint32_t)g_delta_count);
+    for (at += 4, i = 0; i < g_delta_count; i++, at += 4)
+        put_be32(out + at, g_delta[i]);
+    for (i = 0; i < g_node_count; i++) {
+        int is_const = (g_nodes[i].w & (WII_NODE_TERM2 | WII_TERM2_CONST)) == (WII_NODE_TERM2 | WII_TERM2_CONST);
+        int scaled = !is_const && g_nodes[i].scale != 1;
+
+        put_be32(out + at, wii_wire_w(g_nodes[i].w, scaled));
+        put_be32(out + at + 4, g_nodes[i].offset);
+        at += 8;
+        if (scaled) {
+            put_be32(out + at, g_nodes[i].scale);
+            at += 4;
+        }
+    }
+    return (int)need;
+}
+
+int watchlist_is_be(void)
+{
+    return g_be;
+}
+
 int watchlist_locate(const rc_memref_t *m, int *is_node)
 {
     int at = direct_index(m);
@@ -1006,8 +1817,8 @@ int watchlist_locate(const rc_memref_t *m, int *is_node)
 
 void watchlist_entry_info(int i, unsigned int *address, unsigned int *size, unsigned int *offset)
 {
-    *address = RA_WATCH_ADDR(g_watch[i]);
-    *size = RA_WATCH_SIZE(g_watch[i]);
+    *address = g_addr[i];
+    *size = g_size[i];
     *offset = g_offset[i];
 }
 
@@ -1019,6 +1830,45 @@ int watchlist_have_nodes(void)
 unsigned char *watchlist_values(void)
 {
     return g_values;
+}
+
+/* [WII] See watchlist.h. The agent's two words per prior slot come with
+   the snapshot (delta_slot() put them on the list). */
+void watchlist_match_priors(void)
+{
+    int i, j;
+
+    if (!g_be || !g_have_values || !g_have_nodes)
+        return;
+    for (i = 0; i + 1 < g_delta_count; i++) {
+        const unsigned char *k, *src;
+        rc_memref_value_t *mv;
+        uint32_t cur = 0, kept[2] = {0, 0}, want;
+        int at = (int)(g_delta[i] & 0x3FFFFFFFu), n, s;
+
+        if (!(g_delta[i] & WII_REF_PRIOR))
+            continue;
+        if (g_delta[i] & 0x80000000u) {
+            n = (int)RA_NODE_SIZE(g_nodes[at].w);
+            src = &g_values[g_bytes + at * RA_NODE_PAIR_BYTES + 4];
+        } else {
+            n = g_size[at];
+            src = &g_values[g_offset[at]];
+        }
+        /* rcheevos keeps values as a little-endian machine reads them. */
+        for (j = 0; j < n; j++)
+            cur |= (uint32_t)src[j] << (8 * j);
+        k = &g_values[g_offset[g_prior_ent[i]]];
+        for (s = 0; s < 2; s++)
+            for (j = 0; j < n; j++)
+                kept[s] |= (uint32_t)k[4 * s + 4 - n + j] << (8 * j);
+        want = cur != kept[1] ? kept[1] : kept[0];
+        mv = (rc_memref_value_t *)&g_prior_of[i]->value;   /* the client's own */
+        if (mv->value == cur)
+            mv->prior = want;           /* no change to come: this is the one */
+        else if (cur != kept[1])
+            mv->value = kept[1];        /* it changes now, from what it was the frame before */
+    }
 }
 
 void watchlist_set_have_values(int have)
@@ -1041,20 +1891,27 @@ void watchlist_set_have_nodes(int have)
 uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_bytes,
                                rc_client_t *client)
 {
-    int i;
+    static int g_next;
+    int i, k;
 
     (void)client;
+    if (g_next >= g_count)
+        g_next = 0;
 
     if (!g_have_values) {
         memset(buffer, 0, num_bytes);
         return num_bytes;
     }
 
-    /* Linear search over a few hundred entries is cheap on a PC, and a
-       sorted index would complicate the order mapping to the snapshot. */
-    for (i = 0; i < g_count; i++) {
-        unsigned int a = RA_WATCH_ADDR(g_watch[i]);
-        unsigned int n = RA_WATCH_SIZE(g_watch[i]);
+    /* [WII] rcheevos asks nearly in the list's order, so the search goes on
+       from the last answer: with thousands of entries, from the start
+       every time would be millions of steps a frame. */
+    for (k = 0; k < g_count; k++) {
+        unsigned int a, n;
+
+        i = g_next + k < g_count ? g_next + k : g_next + k - g_count;
+        a = g_addr[i];
+        n = g_size[i];
 
         if (address >= a && address + num_bytes <= a + n) {
             unsigned int off = g_offset[i] + (address - a);
@@ -1063,6 +1920,7 @@ uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_b
                 return 0;
 
             memcpy(buffer, &g_values[off], num_bytes);
+            g_next = i + 1 < g_count ? i + 1 : 0;
             return num_bytes;
         }
     }
@@ -1098,4 +1956,34 @@ uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_b
     }
 
     return 0;
+}
+
+/* ---- [WII] For --wii-survey and the log ------------------------------ */
+
+int watchlist_unreadable(unsigned *ids, const char **why, int max)
+{
+    int i;
+
+    for (i = 0; i < g_bad_n && i < max; i++) {
+        if (ids != NULL)
+            ids[i] = g_bad_id[i];
+        if (why != NULL)
+            why[i] = g_bad_why[i];
+    }
+    return g_bad_n;
+}
+
+const void *watchlist_unreadable_memref(int i)
+{
+    return i >= 0 && i < g_bad_n ? (const void *)g_bad_mem[i] : NULL;
+}
+
+int watchlist_compact_bytes(void)
+{
+    int i, n = g_bytes;
+
+    for (i = 0; i < g_node_count; i++)
+        if (!(g_nodes[i].w & (WII_NODE_VIRT | WII_NODE_TERM2)))
+            n += (int)RA_NODE_SIZE(g_nodes[i].w);
+    return n;
 }

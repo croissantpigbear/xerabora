@@ -52,6 +52,10 @@ int snapshot_stale(void);
 
 const struct snapshot_stats *snapshot_stats(void);
 
+/* [WII] A complete snapshot in one piece (a Wii's): copies it into
+   watchlist_values(). Returns 1 when it is new and fits the list. */
+int snapshot_feed_whole(unsigned int sq, const unsigned char *vals, unsigned int bytes);
+
 /* The console's number of the last complete snapshot. */
 unsigned int snapshot_seq(void);
 
