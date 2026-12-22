@@ -19,6 +19,7 @@ RUNS = {                        # name: (frames, server's settings, Wii's settin
     "chains": (3700, {"NODES": "2720"}, {}),       # as many pointer chains as fit
     "drop": (4300, {}, {"DROP": "2000"}),          # the network dies at frame 2000 and comes back
     "revision": (3700, {}, {}),    # the remembered IOS_IoctlvAsync is that of another version of the disc
+    "own": (3700, {}, {"OWN": "1"}),               # USB Loader GX RA brought the agent itself
     "loss": (3700, {}, {"LOSS": "0.05"}),
 }
 
@@ -74,6 +75,10 @@ def run(name):
     refused = {int(n) for n in re.findall(r"cannot unlock here: (\d+)", log)}
     want = set(range(1, 23)) - {8}
     ok = want <= got and 8 not in got and refused == {8}
+    if name == "own":
+        ok = ok and "running in RMGE01 (the one USB Loader GX brings)" in log
+    if name == "plain":
+        ok = ok and "USB Loader GX brings" not in log
     if name == "revision":
         ok = ok and "is not at 8053A200" in log and "in SMNE01 at 8053A100" in log and "uses SMNE01" not in log
     print(f"{name}: {len(want & got)} of {len(want)} unlocked, refused {sorted(refused)}" +

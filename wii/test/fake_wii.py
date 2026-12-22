@@ -77,6 +77,7 @@ rxq = collections.deque()
 agent = bytearray(); have = 0; loaded = False; lst = None; list_id = 0; seq = 0; ioctlv = 0; dump = None; scan = 0; ref = b''
 got_id = 0; got = bytearray(); bad = 0; last_beat = -100; dropped_rx = 0
 prev_blocks = []; need_key = True; last_key = -100; sent_key = sent_delta = 0
+OWN = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "agent.bin"), "rb").read() if os.environ.get("OWN") else b""   # the loader put it there
 LOSS = float(__import__('os').environ.get('LOSS', '0'))
 for frame in range(1, frames):
     time.sleep(1 / 240)
@@ -95,6 +96,8 @@ for frame in range(1, frames):
         if not rxq: continue
         d = rxq.popleft()
         m, total, off, ln, ssum, entry = struct.unpack(">6I", d[:24])
+        if OWN and total == len(OWN) and ssum == sum(struct.unpack(f">{total//4}I", OWN)) & 0xFFFFFFFF:
+            print("fake: runs the loader's own agent", flush=True); loaded = True; continue
         if off == have:
             agent[off:off + ln] = d[24:24 + ln]; have += ln
         if have == total:

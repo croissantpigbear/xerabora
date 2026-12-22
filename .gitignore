@@ -37,3 +37,4 @@ wii/**/*.bin
 wii/agent/test/host
 wii/agent/test/watch
 __pycache__/
+wii/stub/test/host

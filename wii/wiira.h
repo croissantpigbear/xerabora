@@ -55,6 +55,7 @@ typedef struct { void *base; u32 len; } iovec;
 #define RX_MAX            1536
 #define R_TX              0x0A00    /* the agent's send buffer */
 #define TX_MAX            1472
+#define R_OWN             0x0FC0    /* what the loader put there itself: as a WBA1 packet's head */
 #define R_AGENT           0x1000    /* the agent's code */
 #define AGENT_MAX         0x2000
 #define R_AGENT_DATA      0x3000    /* the agent's variables, to the end */

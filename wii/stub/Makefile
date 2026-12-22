@@ -12,5 +12,11 @@ stub.o: stub.c ../wiira.h ../ipc.h
 	$(CC) $(CFLAGS) -c $< -o $@
 start.o: start.S
 	$(CC) -mcpu=750 -c $< -o $@ -Wa,-mregnames -Wa,--noexecstack
+# The agent's arrival, run under qemu-ppc: the loader's own copy, a
+# spoilt one, another version, and none.
+test/host: test/host.c stub.c ../wiira.h ../ipc.h ../agent/agent.bin
+	$(CC) -mcpu=750 -mbig -m32 -O1 -static -fno-builtin -Wall -o $@ test/host.c
+host-test: test/host
+	qemu-ppc ./test/host ../agent/agent.bin
 clean:
 	rm -f *.o *.elf *.bin

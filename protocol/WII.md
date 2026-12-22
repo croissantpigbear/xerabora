@@ -58,6 +58,12 @@ The agent begins with IOS requests of its own. Some games do not bear
 those every frame, so the client finds the game's `IOS_IoctlvAsync` and
 the agent sends through that.
 
+USB Loader GX RA also brings the agent (`wii/for-loader.sh` hands it over): it
+puts it at 0x935D1000 before the game starts, with a `WBA1` head at 0x935D0FC0.
+The stub still asks. When the client's first `WBA1` names the same length and
+sum, the stub runs the loader's copy from the loader's entry and takes nothing
+of the client's; otherwise the client's is loaded as before.
+
 The client remembers where it was in each game. Two revisions of a disc have
 one ID and the function in different places, so before using a remembered
 address it reads what is there and compares it; if it is something else, the

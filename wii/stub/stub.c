@@ -43,14 +43,14 @@ static void show(struct wb_stub *s)
 {
     u32 f = s->frame, on;
     if (s->phase == 0)
-        on = (f % 60) < 30;
+        on = (f & 63) < 32;
     else if (s->phase == 99) {
-        u32 t = f % 180;
-        on = t < 20 * s->err_phase && (t % 20) < 10;
+        u32 t = f & 255;
+        on = t < 16 * s->err_phase && (t & 15) < 8;
     } else if (s->phase >= 10)
-        on = (f % 60) < 6;
+        on = (f & 63) < 6;
     else
-        on = (f % 16) < 8;
+        on = (f & 15) < 8;
     light(on);
 }
 
@@ -129,11 +129,17 @@ static void post_recv(struct wb_stub *s)
 
 /* "WBA1": total, offset, length, sum of the whole agent's words, entry
    offset, then the bytes. Pieces come in order; anything else is
-   ignored and the next hello asks again. */
+   ignored and the next hello asks again.
+
+   USB Loader GX RA puts its own copy of the agent there before the game
+   starts, with the same head at R_OWN. When the PC would send the same
+   one, that copy runs, from the entry the loader gave, and nothing of
+   the PC's is taken. When it is another version, or the copy did not
+   last, the PC's is loaded over it. */
 static void got_packet(struct wb_stub *s, u32 n)
 {
     const u32 *in = R(s, R_RX);
-    u32 total, off, len, i, sum;
+    u32 total, off, len, i, sum, *own = R(s, R_OWN);
     u8 *agent = R(s, R_AGENT);
     const u8 *src = (const u8 *)in + 24;
 
@@ -141,12 +147,18 @@ static void got_packet(struct wb_stub *s, u32 n)
     if (n < 24 || in[0] != M_WBA1)
         return;
     total = in[1];
-    off = in[2];
-    len = in[3];
-    if (total > AGENT_MAX || off != s->have || len > n - 24 || off + len > total)
-        return;
-    for (i = 0; i < len; i++) agent[off + i] = src[i];
-    s->have = off + len;
+    if (own[1] == total && own[4] == in[4]) {
+        in = own;
+        s->have = total;
+    } else {
+        off = in[2];
+        len = in[3];
+        if (total > AGENT_MAX || off != s->have || len > n - 24 || off + len > total)
+            return;
+        for (i = 0; i < len; i++) agent[off + i] = src[i];
+        s->have = off + len;
+    }
+    own[1] = 0;                  /* one try */
     s->want = 1;                 /* ask for the next piece now */
     if (s->have < total)
         return;
@@ -157,6 +169,7 @@ static void got_packet(struct wb_stub *s, u32 n)
         return;
     }
     ic_invalidate(agent, total);
+#ifndef WB_HOST_TEST
     {
         /* The SDK maps the top of MEM2 for code with IBAT7 (0x93000000,
            8 MB or more: OSMemory.c, BATConfig). If it does not cover our
@@ -167,6 +180,7 @@ static void got_packet(struct wb_stub *s, u32 n)
             __asm__ volatile("isync; mtspr 562,%0; mtspr 563,%1; mtspr 562,%2; isync"
                              : : "r"(0), "r"((REGION & 0x1FFE0000) | 2), "r"((REGION & 0xFFFE0000) | 0xF));
     }
+#endif
     s->entry = (u32)agent + in[5];
     s->loaded = 1;
 }
@@ -195,7 +209,7 @@ void stub_frame(u32 base)
     s->frame++;
 
     if (!s->region) {               /* one blink, then a pause: no memory kept for us */
-        light((s->frame % 180) < 10);
+        light((s->frame & 255) < 10);
         return;
     }
     if (s->loaded) {

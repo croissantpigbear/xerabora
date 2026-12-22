@@ -52,7 +52,8 @@ were refused are followed; and lookups use a hash table.
 | `docs/WII.md` | how to use it |
 
 The loader's half is in USB Loader GX RA, a fork of USB Loader GX. It
-carries `wii/stub/stub.bin` and keeps 64 KB of MEM2 from the game.
+carries `wii/stub/stub.bin` and keeps 64 KB of MEM2 from the game. Its build also
+brings the agent; `wii/for-loader.sh` hands both over.
 
 ## How it is tested
 
@@ -64,6 +65,7 @@ No console and no account needed; Python 3 and a built client:
     python3 wii/test/ps2_same.py STOCK_XERABORA generated PS2 and PS1 sets: this client and a stock one
                                                 must give the console the same watch list, byte for byte
     make -C wii/agent host-test                 the agent's own code under qemu-ppc
+    make -C wii/stub host-test                  which agent the stub runs, under qemu-ppc
 
 A stock client needs `XERABORA_TEST_HOST` for the second: the line is in
 `client/src/ra.c`.

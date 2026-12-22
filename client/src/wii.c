@@ -233,6 +233,7 @@ static struct
 {
     char game[7];             /* the running game's ID, "" when not known */
     unsigned int agent_sum;
+    int hello, pieces;        /* the stub asked for the agent; and for more than its first piece */
     time_t asked;             /* last WBM1/WBF1/WBL1 sent */
     unsigned int want_ref;    /* reading the fingerprint from here */
     unsigned int check;       /* reading what is at the remembered address, to compare */
@@ -919,6 +920,10 @@ int wii_serve(sock_t sock, const char *pkt, size_t len, const struct sockaddr_in
                          errors, (int)be32(p + 40), be32(p + 36));
             g.game[0] = '\0';
             set_game(id);
+            g.hello = 1;
+            g.pieces = 0;
+        } else {
+            g.pieces = 1;
         }
         if (g.agent_sum == 0)
             for (i = 0; i + 4 <= (int)a_len; i += 4)
@@ -992,7 +997,11 @@ int wii_serve(sock_t sock, const char *pkt, size_t len, const struct sockaddr_in
             return WII_HANDLED;
         if (!g.said_running) {
             g.said_running = 1;
-            log_info("wii: agent %u running in %s", ver, g.game);
+            /* It asked, and ran without waiting for the rest: the copy
+               USB Loader GX RA put there is this one (stub.c, R_OWN). */
+            log_info("wii: agent %u running in %s%s", ver, g.game,
+                     g.hello && !g.pieces ? " (the one USB Loader GX brings)" : "");
+            g.hello = 0;
         }
         if (len >= 68 && be32(p + 48) > g.reconnects) {
             static const char *const why[] = {"?", "a send never came back", "sends kept failing"};
