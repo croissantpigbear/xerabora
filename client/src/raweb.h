@@ -132,6 +132,9 @@ int raweb_game_subsets(unsigned console_id, const char *base_title,
    logged, never fatal: the client keeps working with less. */
 int raweb_profile(struct raweb_profile *out);
 int raweb_completion_progress(struct raweb_game *rows, int max);
+
+/* [PS2] The same from the offset-th game on, 500 at most; -1 when it failed. */
+int raweb_completion_page(struct raweb_game *rows, int max, int offset);
 int raweb_recently_played(struct raweb_game *rows, int max);
 int raweb_game_progress(unsigned game_id, struct raweb_game_progress *info,
                         struct raweb_achievement *rows, int max);

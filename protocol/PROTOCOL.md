@@ -59,6 +59,21 @@ address (the PS2 agent takes it from its network settings) sends every
 request there as well, by unicast. On a direct link the client may then
 see the same request twice and answers each one.
 
+## Progress for the menu
+
+This fork, with its OPL.
+
+    console -> PC   RAN1 <index> <console-ip> <port>
+    PC -> console   RAN1 OK <index> <chunks> <games>\n <records>
+                    RAN1 WAIT
+                    RAN1 NO <reason>
+
+How many achievements the player has in each game the client knows. A record is
+16 bytes: the serial, padded with zeros to 12, then how many the player has and
+how many there are, 16 bits each, little-endian. 56 records to an answer, the
+last has the rest; what follows them is padding. Sorted by serial. `WAIT`: the
+client is asking RetroAchievements, which takes some seconds; ask index 0 again.
+
 ## Identify a game
 
     console -> PC   RAQ1 <hash> <serial> <console-ip> <port> [<checksum> [<kinds> [<chains> [<ops>]]]]

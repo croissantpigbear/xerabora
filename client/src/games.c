@@ -663,6 +663,59 @@ static int menu_up(void)
     return g_menu_at != 0 && time(NULL) - g_menu_at <= MENU_AGO;
 }
 
+/* [PS2] See games.h. */
+void games_each(void (*fn)(void *arg, const char *serial, const char *hash, unsigned id), void *arg)
+{
+    int i;
+
+    lock_ready();
+    platform_lock(&g_lock);
+    for (i = 0; i < g_count; i++)
+        if (g_games[i].game_id != 0)
+            fn(arg, g_games[i].serial, g_games[i].hash, g_games[i].game_id);
+    platform_unlock(&g_lock);
+}
+
+int games_find_ids(int n, const char *hash, unsigned *id, size_t step)
+{
+    static struct hash_row *rows;
+    static int count;
+    static time_t at;
+    int i, missing = 0;
+
+    for (i = 0; i < n; i++)
+        missing += *(const unsigned *)((const char *)id + (size_t)i * step) == 0;
+    if (missing == 0)
+        return 1;
+    if (count == 0 || time(NULL) - at > 3600) {
+        struct hash_row *got;
+        int k = fetch_hashes(&got);
+
+        if (k > 0) {
+            free(rows);
+            rows = got;
+            count = k;
+            at = time(NULL);
+        } else {
+            free(got);
+        }
+    }
+    if (count == 0)
+        return 0;
+    for (i = 0; i < n; i++) {
+        unsigned *want = (unsigned *)((char *)id + (size_t)i * step);
+        struct hash_row key, *hit;
+
+        if (*want != 0)
+            continue;
+        snprintf(key.hash, sizeof(key.hash), "%s", hash + (size_t)i * step);
+        hit = bsearch(&key, rows, (size_t)count, sizeof(*rows), hash_cmp);
+        if (hit != NULL)
+            *want = hit->id;
+    }
+    return 1;
+}
+
 int games_json(char *out, size_t size)
 {
     char *p = out, *end = out + size - 16;

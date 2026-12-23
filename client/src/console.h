@@ -58,6 +58,9 @@ int console_notice(void);
    in-game reset combo does. 1 when sent, 0 with no console address. */
 int console_send_reset(void);
 
+/* [PS2] Every serial = hash pair known, for counts.c. */
+void console_each_game(void (*fn)(void *arg, const char *serial, const char *hash, unsigned id), void *arg);
+
 /* [PS2] Asks the console for a whole snapshot: see snapshot_wants_whole(). */
 void console_send_whole(void);
 

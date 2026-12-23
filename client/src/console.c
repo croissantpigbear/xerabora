@@ -1,4 +1,5 @@
 #include "console.h"
+#include "counts.h"
 #include "games.h"
 
 #include <ctype.h>
@@ -178,6 +179,15 @@ void console_remember_game(const char *serial, const char *hash)
         return;
     log_info("remembered %s = %s", serial, hash);
     save_games();
+}
+
+/* [PS2] See console.h. */
+void console_each_game(void (*fn)(void *arg, const char *serial, const char *hash, unsigned id), void *arg)
+{
+    int i;
+
+    for (i = 0; i < g_games_count; i++)
+        fn(arg, g_games[i].serial, g_games[i].hash, 0);
 }
 
 const char *console_hash_for(const char *serial)
@@ -512,6 +522,20 @@ int console_serve(sock_t sock, const char *pkt, size_t len,
        gamepad and for a launch. Nothing to answer. */
     if (strncmp(pkt, "RAM1 ", 5) == 0) {
         games_console_in_menu();
+        return 1;
+    }
+
+    /* [PS2] "RAN1 <index> <ip> <port>": the menu asks how far the player is in
+       each game. */
+    if (strncmp(pkt, "RAN1 ", 5) == 0) {
+        size_t len_out;
+
+        if (sscanf(pkt + 5, "%d %31s %d", &idx, ip, &port) < 1)
+            return 1;
+        pick_target(&to, from, ip, port);
+        len_out = counts_answer(idx, reply, sizeof(reply));
+        if (len_out > 0)
+            send_reply_both(sock, reply, len_out, sizeof(reply), &to, from);
         return 1;
     }
 

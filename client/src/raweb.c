@@ -22,11 +22,15 @@ static char g_key[64];
 /* [PS2] The page's requests come from a thread of their own (webui.c), and the
    settings may change these meanwhile. */
 static struct platform_lock g_who_lock;
+static struct platform_lock g_list_lock;        /* game_list() and what reads it: counts.c has a thread too */
 
 void raweb_set_credentials(const char *user, const char *api_key)
 {
     if (g_who_lock.impl == NULL)        /* the first call is before any thread */
+    {
         platform_lock_init(&g_who_lock);
+        platform_lock_init(&g_list_lock);
+    }
     platform_lock(&g_who_lock);
     snprintf(g_user, sizeof(g_user), "%s", user != NULL ? user : "");
     snprintf(g_key, sizeof(g_key), "%s", api_key != NULL ? api_key : "");
@@ -374,22 +378,31 @@ static int read_games(struct json *j, int arr, struct raweb_game *rows, int max)
     return n;
 }
 
-int raweb_completion_progress(struct raweb_game *rows, int max)
+int raweb_completion_page(struct raweb_game *rows, int max, int offset)
 {
     struct json j;
+    char query[32];
     int arr, n;
 
-    if (!json_get_user(&j, "API_GetUserCompletionProgress.php", "c=500"))
-        return 0;
+    snprintf(query, sizeof(query), offset > 0 ? "c=500&o=%d" : "c=500", offset);
+    if (!json_get_user(&j, "API_GetUserCompletionProgress.php", query))
+        return -1;
 
     arr = obj_get(&j, 0, "Results");
     if (arr < 0 || j.tok[arr].type != JSMN_ARRAY) {
         json_free(&j);
-        return 0;
+        return -1;
     }
     n = read_games(&j, arr, rows, max);
     json_free(&j);
     return n;
+}
+
+int raweb_completion_progress(struct raweb_game *rows, int max)
+{
+    int n = raweb_completion_page(rows, max, 0);
+
+    return n > 0 ? n : 0;
 }
 
 int raweb_recently_played(struct raweb_game *rows, int max)
@@ -598,7 +611,7 @@ static int game_list(unsigned console_id)
     return 1;
 }
 
-int raweb_console_games(unsigned console_id, struct raweb_game *rows, int max)
+static int console_games(unsigned console_id, struct raweb_game *rows, int max)
 {
     int e, n = 0;
 
@@ -621,8 +634,8 @@ int raweb_console_games(unsigned console_id, struct raweb_game *rows, int max)
     return n;
 }
 
-int raweb_game_subsets(unsigned console_id, const char *base_title,
-                       unsigned *base_id, struct raweb_subset *rows, int max)
+static int game_subsets(unsigned console_id, const char *base_title,
+                        unsigned *base_id, struct raweb_subset *rows, int max)
 {
     char prefix[128], title[160];
     size_t plen;
@@ -656,6 +669,28 @@ int raweb_game_subsets(unsigned console_id, const char *base_title,
         rows[n].points = obj_uint(&g_list, e, "Points");
         n++;
     }
+    return n;
+}
+
+/* [PS2] Both hold the list while they read it. */
+int raweb_console_games(unsigned console_id, struct raweb_game *rows, int max)
+{
+    int n;
+
+    platform_lock(&g_list_lock);
+    n = console_games(console_id, rows, max);
+    platform_unlock(&g_list_lock);
+    return n;
+}
+
+int raweb_game_subsets(unsigned console_id, const char *base_title,
+                       unsigned *base_id, struct raweb_subset *rows, int max)
+{
+    int n;
+
+    platform_lock(&g_list_lock);
+    n = game_subsets(console_id, base_title, base_id, rows, max);
+    platform_unlock(&g_list_lock);
     return n;
 }
 

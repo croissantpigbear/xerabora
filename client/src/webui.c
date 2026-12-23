@@ -17,6 +17,7 @@
 #include "hardcore.h"
 #include "log.h"
 #include "ra.h"
+#include "counts.h"
 #include "raweb.h"
 #include "udpfs.h"
 #include "ui_page.h"
@@ -154,6 +155,7 @@ void webui_note_unlock(unsigned id, const char *title, const char *badge, unsign
     /* The cached Web API payloads now lie about this game: the next
        /game, /library and /me requests must ask the server again. */
     web_cache_expire();
+    counts_expire();            /* [PS2] the menu's "RA 12/76" */
     g.dirty = 1;
 }
 

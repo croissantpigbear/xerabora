@@ -20,6 +20,7 @@
 #include "config.h"
 #include "diag.h"
 #include "console.h"
+#include "counts.h"
 #include "discord.h"
 #include "follow.h"
 #include "udpfs.h"
@@ -1545,7 +1546,7 @@ int main(int argc, char **argv)
         sock_close(wii_sock);
     ra_destroy(client);
     /* [PS2] The page's thread may be in a request; the system tidies up then. */
-    if (webui_busy())
+    if (webui_busy() || counts_busy())
         return 0;
     http_shutdown();
     platform_net_shutdown();

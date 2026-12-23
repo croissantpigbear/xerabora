@@ -18,6 +18,16 @@ void games_rescan(void);
    object per image. Returns the length. */
 int games_json(char *out, size_t size);
 
+/* [PS2] For counts.c: every image of the list that is a game, with its serial,
+   hash and RetroAchievements id. */
+void games_each(void (*fn)(void *arg, const char *serial, const char *hash, unsigned id), void *arg);
+
+/* [PS2] Fills in the ids that are 0 from the server's list of PS2 hashes, which
+   it keeps for an hour. n hashes, the first at hash, its id at id, the next
+   ones step bytes on. Returns 0 when the server could not be reached. Called
+   on one thread at a time. */
+int games_find_ids(int n, const char *hash, unsigned *id, size_t step);
+
 /* Starts the image at rel (its path inside the folder) on the console.
    Returns 1 when the command went out, 0 when the image is missing or
    the console is not in the menu; *why then holds the reason. */

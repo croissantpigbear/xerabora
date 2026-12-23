@@ -330,8 +330,10 @@ rc_client_t *ra_create(void)
     set_user_agent();
 
     /* [WII] A stand-in server, for wii/test only. */
-    if (getenv("XERABORA_TEST_HOST") != NULL)
+    if (getenv("XERABORA_TEST_HOST") != NULL) {
         rc_client_set_host(client, getenv("XERABORA_TEST_HOST"));
+        rc_api_set_host(getenv("XERABORA_TEST_HOST"));  /* what games.c asks on its own */
+    }
 
     /* Memory arrives in snapshots; rcheevos may read only inside
        do_frame, when a complete snapshot is in place. */

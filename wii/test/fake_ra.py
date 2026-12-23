@@ -102,6 +102,8 @@ class H(BaseHTTPRequestHandler):
             self.reply(SET)
         elif r == "gameid":
             self.reply({"Success": True, "GameID": 9999})
+        elif r == "hashlibrary":                    # for counts.py: {hash: game id}
+            self.reply({"Success": True, "MD5List": json.load(open(os.environ["HASHES"])) if "HASHES" in os.environ else {}})
         elif r == "startsession":
             self.reply({"Success": True, "Unlocks": [{"ID": int(i), "When": 1} for i in os.environ.get("UNLOCKED", "").split()], "HardcoreUnlocks": []})
         elif r == "awardachievement":

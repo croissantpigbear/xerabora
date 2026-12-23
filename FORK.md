@@ -47,6 +47,10 @@ their first lines, with `[WII]` or `[new file]`.
 - a snapshot of more than three packets comes as what changed, every frame, instead of
   whole every second or third (`RA1D`: `snapshot.c`, `protocol/PROTOCOL.md`).
 
+OPL's games list can show "RA 12/76" (`counts.c`, asked for with `RAN1`): for the games
+that were checked or played before, and those in the folder of images set on the page. It
+needs the Web API key.
+
 The page no longer holds up the console, whichever it is: its requests to the Web API are
 answered on a thread of their own, and connections that a browser opens and does not
 use are parked (`webui.c`, "What the page may not hold up"). Before, the page's request
@@ -102,6 +106,7 @@ No console and no account needed; Python 3 and a built client:
     python3 wii/test/ps2_ops.py OPL_SOURCE [SEED...]
                                                 the same console: random arithmetic in addresses, where the
                                                 console and rcheevos must agree 100 frames in a row
+    python3 wii/test/counts.py OPL_SOURCE       OPL's code that asks for "RA 12/76", with 700 games
     python3 wii/test/page.py                    the page asking the Web API while a console wants answers
     make -C wii/agent host-test                 the agent's own code under qemu-ppc
     python3 wii/test/disc.py                    the loader saying which disc it starts
