@@ -71,7 +71,7 @@ SRC := src/main.c src/badge_data.c src/config.c src/console.c src/diag.c src/dis
        src/log.c \
        src/patch_data.c src/patches.c src/platform.c src/ra.c src/raweb.c src/snapshot.c src/sound.c \
        src/sounds_data.c src/udpfs.c src/ui_page.c src/watchlist.c src/webui.c \
-       src/wii.c src/wii_data.c src/wiihash.c src/achwatch.c src/counts.c
+       src/wii.c src/wii_data.c src/wiihash.c src/achwatch.c src/counts.c src/image.c
 
 all: xerabora
 

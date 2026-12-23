@@ -9,6 +9,7 @@
 #include "config.h"
 #include "console.h"
 #include "http.h"
+#include "image.h"
 #include "log.h"
 #include "platform.h"
 #include "ra.h"
@@ -19,10 +20,8 @@
 #include "rc_hash.h"
 
 #ifdef _WIN32
-#define fseek64 _fseeki64
 #define SEP "\\"
 #else
-#define fseek64 fseeko
 #define SEP "/"
 #endif
 
@@ -94,11 +93,10 @@ static uint32_t le32(const unsigned char *p)
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static int read_sectors(FILE *f, uint32_t lba, void *buf, size_t bytes)
+/* [PS2] From an image that may be compressed: image.c. */
+static int read_sectors(struct image *f, uint32_t lba, void *buf, size_t bytes)
 {
-    if (fseek64(f, (long long)lba * SECTOR, SEEK_SET) != 0)
-        return 0;
-    return fread(buf, 1, bytes, f) == bytes;
+    return image_read(f, (unsigned long long)lba * SECTOR, buf, bytes) == bytes;
 }
 
 /* Finds the boot file name in SYSTEM.CNF: "BOOT2 = cdrom0:\SLUS_123.45;1"
@@ -128,6 +126,8 @@ static int boot_name(const char *cnf, char *out, size_t size)
     return 1;
 }
 
+static int is_dvd(const char *rel, unsigned long long size);
+
 /* Parses what the console needs to start an image: the boot file name,
    the media and the start of the second layer. Returns 0 for a file
    that is no PS2 disc image. */
@@ -136,13 +136,15 @@ static int probe_iso(const char *path, struct game *g)
     unsigned char pvd[SECTOR], dir[SECTOR * 4];
     char cnf[SECTOR + 1];
     uint32_t space, root, root_len, off;
-    FILE *f = platform_fopen(path, "rb");
+    struct image *f = image_open(path);
     int found = 0;
 
     if (f == NULL)
         return 0;
+    if (image_is_packed(f))             /* [PS2] the file's own size says nothing about the disc */
+        g->dvd = is_dvd(g->rel, image_size(f));
     if (!read_sectors(f, 16, pvd, SECTOR) || pvd[0] != 1 || memcmp(pvd + 1, "CD001", 5) != 0) {
-        fclose(f);
+        image_close(f);
         return 0;
     }
     space = le32(pvd + 80);
@@ -151,7 +153,7 @@ static int probe_iso(const char *path, struct game *g)
     if (root_len > sizeof(dir))
         root_len = sizeof(dir);
     if (!read_sectors(f, root, dir, root_len)) {
-        fclose(f);
+        image_close(f);
         return 0;
     }
 
@@ -186,7 +188,7 @@ static int probe_iso(const char *path, struct game *g)
         if (read_sectors(f, space, l1, sizeof(l1)) && l1[0] == 1 && memcmp(l1 + 1, "CD001", 5) == 0)
             g->layer1 = space - 16;
     }
-    fclose(f);
+    image_close(f);
     return found;
 }
 
@@ -428,12 +430,23 @@ struct walk
     int depth;
 };
 
+/* [PS2] .iso, and .zso and .cso, which UDPFS Server hands to the console
+   unpacked. */
+static int has_packed_ext(const char *name)
+{
+    size_t n = strlen(name);
+    const char *e = name + n - 4;
+
+    return n > 4 && e[0] == '.' && ((e[1] | 0x20) == 'z' || (e[1] | 0x20) == 'c') && (e[2] | 0x20) == 's' && (e[3] | 0x20) == 'o';
+}
+
 static int has_iso_ext(const char *name)
 {
     size_t n = strlen(name);
     const char *e = name + n - 4;
 
-    return n > 4 && e[0] == '.' && (e[1] | 0x20) == 'i' && (e[2] | 0x20) == 's' && (e[3] | 0x20) == 'o';
+    return has_packed_ext(name) ||
+           (n > 4 && e[0] == '.' && (e[1] | 0x20) == 'i' && (e[2] | 0x20) == 's' && (e[3] | 0x20) == 'o');
 }
 
 static void walk_dir(struct walk *w);
@@ -493,7 +506,7 @@ static void walk_entry(const char *name, void *arg)
         log_warn("games: %s is not a PS2 disc image", rel);
         return;
     }
-    if (!rc_hash_generate_from_file(g->hash, RC_CONSOLE_PLAYSTATION_2, path))
+    if (!(has_packed_ext(rel) ? image_hash_ps2(g->hash, path) : rc_hash_generate_from_file(g->hash, RC_CONSOLE_PLAYSTATION_2, path)))
         g->hash[0] = '\0';
     log_info("games: %s, %s, hash %s", rel, g->serial, g->hash[0] != '\0' ? g->hash : "none");
     w->count++;
@@ -789,6 +802,11 @@ int games_launch(const char *rel, const char **why)
     platform_unlock(&g_lock);
     if (!found || g.serial[0] == '\0') {
         *why = "no such image in the games folder";
+        return 0;
+    }
+    /* [PS2] The client's own server sends an image as it is in the file. */
+    if (has_packed_ext(g.rel)) {
+        *why = "a compressed image: start it from OPL's list";
         return 0;
     }
     if (!menu_up()) {

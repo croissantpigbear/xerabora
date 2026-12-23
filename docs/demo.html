@@ -3606,7 +3606,7 @@ function GameCard({ g }) {
    the hash is found, else the file name. */
 function LocalCard({ g }) {
   const art = g.icon || '';
-  const name = g.title || g.rel.split('/').pop().replace(/\.iso$/i, '');
+  const name = g.title || g.rel.split('/').pop().replace(/\.[izc]so$/i, '');
   return html`<div class="card" onClick=${() => { if (g.id) openGame(g.id); }}>
     <div class="art">
       ${art && html`<div class="blur" style=${{ backgroundImage: 'url(' + art + ')' }} />`}

@@ -3540,7 +3540,7 @@ const char ui_page_html[] =
     "   the hash is found, else the file name. */\n"
     "function LocalCard({ g }) {\n"
     "  const art = g.icon || '';\n"
-    "  const name = g.title || g.rel.split('/').pop().replace(/\\.iso$/i, '');\n"
+    "  const name = g.title || g.rel.split('/').pop().replace(/\\.[izc]so$/i, '');\n"
     "  return html`<div class=\"card\" onClick=${() => { if (g.id) openGame(g.id); }}>\n"
     "    <div class=\"art\">\n"
     "      ${art && html`<div class=\"blur\" style=${{ backgroundImage: 'url(' + art + ')' }} />`}\n"
