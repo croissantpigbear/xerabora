@@ -171,9 +171,44 @@ struct ra_watch_file
 /* Bytes one node adds to a snapshot: the resolved address and the value. */
 #define RA_NODE_PAIR_BYTES 8
 
+/* ---- [FORK] Operation nodes ----------------------------------------------
+
+   An address can be worked out from two memory values (a table's base plus an
+   index times an element size that is in memory too), or by a division, a
+   remainder, an xor or a mask with holes. One node cannot say that; two can:
+
+     - the first has RA_NODE_IS_OP, its operation in the top three bits, and
+       its word, scale and offset give a term as in any node: A =
+       bits(parent) * scale + offset;
+     - the second has RA_NODE_IS_TERM2 and gives B the same way, or with
+       RA_NODE_IS_CONST its offset alone.
+
+   The first one's value is A op B, 32 bits, unsigned, and 0 for a division by 0;
+   later nodes hang off it as off any node. Neither reads memory. In a snapshot
+   each still has its pair, address 0 and the value (0 for the second), so the
+   size of a snapshot is what it always was: 8 bytes a node.
+
+   These are the bits a Wii's list has for the same (xeRAbora, watchlist.c). A
+   list with such nodes has RA_NODE_MAGIC_OPS instead of RA_NODE_MAGIC, which a
+   build that does not know them passes over, chains and all. The console says
+   that it knows them with a 1 after its number of chains in "RAQ1". */
+#define RA_NODE_MAGIC_OPS 0x334E4152 /* "RAN3" in little-endian */
+
+#define RA_NODE_IS_OP(w)    (((w) >> 28) & 1)
+#define RA_NODE_IS_TERM2(w) ((((w) >> 28) & 3) == 2)
+#define RA_NODE_IS_CONST(w) (((w) >> 30) & 1)
+#define RA_NODE_OP(w)       ((w) >> 29)
+
+#define RA_OP_ADD 0
+#define RA_OP_MUL 1
+#define RA_OP_DIV 2
+#define RA_OP_MOD 3
+#define RA_OP_AND 4
+#define RA_OP_XOR 5
+
 struct ra_node_file
 {
-    unsigned int magic; /* RA_NODE_MAGIC */
+    unsigned int magic; /* RA_NODE_MAGIC or RA_NODE_MAGIC_OPS */
     unsigned int count; /* nodes that follow */
 };
 

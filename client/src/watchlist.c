@@ -22,7 +22,9 @@
       took 15 seconds                                   pmap_...
     - [PS2] when a PS2 set has more chains than fit, the achievements'
       go first if that lets more of them unlock         build_nodes_ps2
-    - [PS2] a console says how many chains it follows   watchlist_set_ps2_nodes
+    - [PS2] a console says how many chains it follows   watchlist_set_ps2_level
+    - [PS2] our OPL works out operation nodes too, so what is said of a Wii
+      above about arithmetic, division and masks holds for it    g_ops
     - each achievement that cannot unlock keeps its reason
                                                         WHY, watchlist_unreadable
 
@@ -61,6 +63,9 @@ static unsigned int g_offset[WII_AGENT_ENTRIES]; /* byte offset of each value in
    are then the 32-bit BE reads in a set, a byte of a wider value sits at
    the other end, and there is no PS2 kseg mask to step over. */
 static int g_be = 0;
+/* [PS2] The console computes operation nodes: a Wii, and a PS2 with our OPL.
+   What says g_ops below was for the Wii only at first. */
+static int g_ops = 0;
 static int g_count = 0;
 static int g_bytes = 0;
 
@@ -86,7 +91,7 @@ static const rc_memref_t *g_node_of[RA_NODE_MAX_WII];
 static int g_node_count = 0;
 static int g_node_full = 0;
 static int g_node_cap = RA_NODE_MAX;
-static int g_ps2_nodes = RA_NODE_MAX;   /* [PS2] what the console follows */
+static int g_ps2_level = PS2_LEVEL_OPS; /* [PS2] what the console can do: see watchlist.h */
 static int g_with_recall = 0;
 
 /* Snapshot values are little-endian on the wire, whatever this PC is. */
@@ -358,6 +363,8 @@ static int make_op(const rc_memref_t *m, unsigned op, const struct term *a, cons
     if (g_node_count + 2 > g_node_cap ||
         !wii_room(2, wii_node_bytes(a->scale, 0) + (b != NULL ? wii_node_bytes(b->scale, 0) : 8), 0)) {
         g_why = "too many pointer chains";
+        if (!g_be)
+            g_node_full = 1;            /* [PS2] build_nodes_ps2() goes by it */
         return -1;
     }
     wa = term_word(a);
@@ -482,7 +489,7 @@ static int const_op(uint8_t op, uint32_t a, uint32_t b, uint32_t *v)
 static int whole_number(const rc_modified_memref_t *mm)
 {
     return mm->memref.value.size == RC_MEMSIZE_32_BITS ||
-           (g_be && (mm->memref.value.type == RC_VALUE_TYPE_UNSIGNED || mm->memref.value.type == RC_VALUE_TYPE_SIGNED));
+           (g_ops && (mm->memref.value.type == RC_VALUE_TYPE_UNSIGNED || mm->memref.value.type == RC_VALUE_TYPE_SIGNED));
 }
 
 /* [WII] Whether an operand is the same number every frame, and which: a
@@ -592,8 +599,8 @@ static int whole_size(uint8_t size)
 
 /* Describes the operand a chain step hangs off. Returns 0 for what the
    console cannot compute, with the reason ([WII] WHY). On a PS2 that is a
-   delta or prior read, two memory values combined, division, a mask with
-   holes. [WII] A Wii's agent computes those too, as operation nodes and
+   delta or prior read, and with an OPL that is not ours two memory values
+   combined, division, a mask with holes. [WII] A Wii's agent computes those too, as operation nodes and
    values it keeps from earlier frames; what is left out there are float,
    BCD and bit-count reads and a history of a history. */
 static int resolve_operand(const rc_operand_t *op, struct term *t)
@@ -654,7 +661,7 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
             return WHY("a prior read of part of a value");
         t->history = prior ? HIST_PRIOR : HIST_LAST;
         return 1;
-    } else if (op->type == RC_OPERAND_INVERTED && g_be) {
+    } else if (op->type == RC_OPERAND_INVERTED && g_ops) {
         /* [WII] ~v within the bits used: all ones minus v. */
         struct term in;
         rc_operand_t plain = *op;
@@ -710,7 +717,7 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
     }
 
     /* [WII] An operation made into a node already. */
-    if (g_be && node_index(m) >= 0 && (g_nodes[node_index(m)].w & WII_NODE_VIRT)) {
+    if (g_ops && node_index(m) >= 0 && (g_nodes[node_index(m)].w & WII_NODE_VIRT)) {
         t->kind = TERM_NODE;
         t->index = node_index(m);
         t->stored = 4;
@@ -727,7 +734,7 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
         int v;
         unsigned op = WII_OP_ADD;
 
-        if (!g_be)
+        if (!g_ops)
             return WHY("two memory values combined");
         switch (mm->modifier_type) {
             case RC_OPERATOR_ADD:
@@ -759,7 +766,7 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
     /* [WII] A value and a constant, where the console's linear terms cannot
        say it: divide, remainder, xor, a mask with holes or after
        other arithmetic. */
-    if (g_be && a.kind != TERM_CONST && b.kind == TERM_CONST) {
+    if (g_ops && a.kind != TERM_CONST && b.kind == TERM_CONST) {
         unsigned op = 99;
 
         switch (mm->modifier_type) {
@@ -767,6 +774,8 @@ static int resolve_operand(const rc_operand_t *op, struct term *t)
             case RC_OPERATOR_MOD: op = WII_OP_MOD; break;
             case RC_OPERATOR_XOR: op = WII_OP_XOR; break;
             case RC_OPERATOR_AND:
+                if (!g_be && a.scale == 1 && a.add == 0 && (b.add & RA_PS2_RAM_MASK) == RA_PS2_RAM_MASK)
+                    break;              /* [PS2] stepped over, below */
                 if (a.scale != 1 || a.add != 0 || b.add == 0 || (b.add & (b.add + 1)) != 0)
                     op = WII_OP_AND;
                 break;
@@ -1037,7 +1046,8 @@ static int build_nodes(rc_client_t *client, int achievements_first)
     pmap_clear(&g_node_map);
     g_node_cap = client->game->public_.console_id == RC_CONSOLE_PLAYSTATION ? RA_NODE_MAX_PS1
                : client->game->public_.console_id == RC_CONSOLE_WII ? RA_NODE_MAX_WII
-               : g_ps2_nodes;
+               : g_ps2_level == PS2_LEVEL_OLD ? RA_NODE_MAX_OLD
+               : g_ops ? RA_NODE_MAX - 2 : RA_NODE_MAX;
     if (achievements_first) {
         int room = (RA_SNAP_MAX_BYTES - g_bytes) / RA_NODE_PAIR_BYTES;
 
@@ -1045,6 +1055,11 @@ static int build_nodes(rc_client_t *client, int achievements_first)
            console from this one by the size of a snapshot, and with every
            place taken both would have the same. */
         g_node_cap = g_node_cap < room ? g_node_cap - 1 : room - 1;
+        /* With operations, a list that is full must not be as long as a full one
+           without them either: that is why there are 2 fewer above and 3
+           here. An operation takes two places, so a full list can be one short. */
+        if (g_ops)
+            g_node_cap -= 3;
     }
 
     /* [WII] What achievements still to unlock and leaderboards read comes
@@ -1617,7 +1632,7 @@ void watchlist_log_survey(rc_client_t *client)
              game != NULL && game->title != NULL ? game->title : "?", game != NULL ? game->id : 0,
              s.achievements, s.locked, s.leaderboards);
     log_info("survey: whole set: %d addresses (ceiling %d), %d bytes direct, %d chains (%d compile, ceiling %d), snapshot %d bytes (ceiling %d), %d parts of %d",
-             s.entries, WATCH_CAP, s.bytes, s.chains, s.chains_ok, g_ps2_nodes,
+             s.entries, WATCH_CAP, s.bytes, s.chains, s.chains_ok, g_ps2_level == PS2_LEVEL_OLD ? RA_NODE_MAX_OLD : RA_NODE_MAX,
              s.snapshot, RA_SNAP_MAX_BYTES, parts_for(s.snapshot), RA_SNAP_CHUNK_BYTES);
     log_info("survey: locked + leaderboards: %d addresses, %d bytes direct, %d chains (%d compile), snapshot %d bytes, %d parts",
              s.need_entries, s.need_bytes, s.need_chains, s.need_chains_ok,
@@ -1717,6 +1732,8 @@ int watchlist_build(rc_client_t *client)
     g_be = client != NULL && client->game != NULL &&
            (client->game->public_.console_id == RC_CONSOLE_WII ||
             client->game->public_.console_id == RC_CONSOLE_GAMECUBE);
+    g_ops = g_be || (g_ps2_level == PS2_LEVEL_OPS && client != NULL && client->game != NULL &&
+                     client->game->public_.console_id != RC_CONSOLE_PLAYSTATION);
     g_have_values = 0;
     g_have_nodes = 0;
     g_node_count = 0;
@@ -1864,6 +1881,9 @@ int watchlist_serialize(unsigned char *out, size_t cap, const char *hash)
 
     if (g_node_count > 0) {
         nhdr.magic = RA_NODE_MAGIC;
+        for (i = 0; i < g_node_count; i++)
+            if (g_nodes[i].w & WII_NODE_VIRT)
+                nhdr.magic = RA_NODE_MAGIC_OPS;         /* [PS2] */
         nhdr.count = (unsigned int)g_node_count;
         memcpy(out + at, &nhdr, sizeof(nhdr));
         at += sizeof(nhdr);
@@ -2115,16 +2135,16 @@ uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_b
 /* ---- [WII] For --wii-survey and the log ------------------------------ */
 
 /* [PS2] Our OPL follows RA_NODE_MAX chains, an older one or hacan's
-   RA_NODE_MAX_OLD, and drops all of them when the list has more. So the
-   list is built for the console that asks: console.c. */
-void watchlist_set_ps2_nodes(int max)
+   RA_NODE_MAX_OLD, and drops all of them when the list has more; operation
+   nodes likewise. So the list is built for the console that asks: console.c. */
+void watchlist_set_ps2_level(int level)
 {
-    g_ps2_nodes = max < RA_NODE_MAX_OLD ? RA_NODE_MAX_OLD : max > RA_NODE_MAX ? RA_NODE_MAX : max;
+    g_ps2_level = level;
 }
 
-int watchlist_ps2_nodes(void)
+int watchlist_ps2_level(void)
 {
-    return g_ps2_nodes;
+    return g_ps2_level;
 }
 
 /* [PS2] See build_nodes_ps2(). */

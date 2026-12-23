@@ -103,10 +103,12 @@ int watchlist_unreadable(unsigned *ids, const char **why, int max);
 /* [PS2] Achievements that work because the achievements' chains went first. */
 int watchlist_ps2_gained(void);
 
-/* [PS2] How many pointer chains the console follows, for the next build:
-   RA_NODE_MAX for our OPL, RA_NODE_MAX_OLD for one that does not say. */
-void watchlist_set_ps2_nodes(int max);
-int watchlist_ps2_nodes(void);
+/* [PS2] What the console can do, for the next build. It says so in "RAQ1". */
+#define PS2_LEVEL_OLD    0      /* RA_NODE_MAX_OLD chains: hacan's OPL, or ours before 22.12.2026 */
+#define PS2_LEVEL_CHAINS 1      /* RA_NODE_MAX of them */
+#define PS2_LEVEL_OPS    2      /* and operation nodes: two memory values combined, divided... */
+void watchlist_set_ps2_level(int level);
+int watchlist_ps2_level(void);
 /* Bytes a Wii agent sends a frame for the last build: entries' values,
    then each node's value. */
 int watchlist_compact_bytes(void);

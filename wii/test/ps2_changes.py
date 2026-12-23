@@ -4,23 +4,16 @@ as what changed. A console made of our OPL's own code (ps2_console/) plays a gam
 in which each achievement is true for ONE frame, against the real client.
 
     ps2_changes.py OPL_SOURCE [STOCK_XERABORA]"""
-import json, os, random, signal, socket, struct, subprocess, sys, tempfile, time
+import random, sys
 
-from ps2_env import HASH, OURS, HERE, ask, free_port
+from ps2_env import OURS
+from ps2_play import ach, build, play
 
-SERIAL = "SLUS_123.45"
 POINTER, OBJECT, BASE = 0x600000, 0x700000, 0x100000
 FALSE_ID = 900000                       # achievements that must never unlock
 
-opl = os.path.abspath(sys.argv[1])
+build(sys.argv[1])
 stock = sys.argv[2] if len(sys.argv) > 2 else None
-work = tempfile.mkdtemp()
-subprocess.run([os.path.join(HERE, "ps2_console", "build.sh"), opl, work], check=True)
-
-
-def ach(i, logic):
-    return {"ID": i, "Title": f"A{i}", "Description": "x", "Flags": 3, "Points": 5, "MemAddr": logic, "Author": "x",
-            "BadgeName": "00001", "Created": 1, "Modified": 1}
 
 
 def game(flash, pairs, direct=0, odd=False):
@@ -37,47 +30,6 @@ def game(flash, pairs, direct=0, odd=False):
     last = [ach(FALSE_ID + 2 * k + 1, f"{go}{at(k)}!={at(4000 + k)}") for k in range(pairs)]
     plain = [ach(500000 + k, f"0xX{BASE + 4 * k:06x}={k + 1}") for k in range(direct)]
     return crooked + first + mid + last + plain
-
-
-def play(client, cap, core, steps, env=(), stored=None):
-    """One game. cap: the chains the console says it follows (None: it says nothing). stored: the list it has already."""
-    with tempfile.TemporaryDirectory() as tmp:
-        json.dump([{"AchievementSetId": 1, "GameId": 9999, "Title": None, "Type": "core", "ImageIconUrl": "http://127.0.0.1/x.png",
-                    "Achievements": core, "Leaderboards": []}], open(tmp + "/sets.json", "w"))
-        web, udp = free_port(socket.SOCK_STREAM), free_port(socket.SOCK_DGRAM)
-        ra = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_ra.py"), str(web)], stdout=open(tmp + "/ra.log", "w"),
-                              stderr=subprocess.DEVNULL, env={**os.environ, "SETS": tmp + "/sets.json", "CONSOLE": "21"})
-        time.sleep(0.7)
-        ours = ["--wii-port", "0"] if client == OURS else []
-        p = subprocess.Popen([client, "--no-ui", "--no-sound", "--user", "tester", "--password", "x", "--port", str(udp), *ours],
-                             stdout=open(tmp + "/log", "w"), stderr=subprocess.STDOUT,
-                             env={**os.environ, "XDG_CONFIG_HOME": tmp, "XERABORA_TEST_HOST": f"http://127.0.0.1:{web}"})
-        try:
-            time.sleep(1)
-            data = stored
-            if data is None:
-                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); s.settimeout(1)
-                me = f"127.0.0.1 {s.getsockname()[1]}"
-                head = ask(s, udp, f"RAQ1 {HASH} {SERIAL} {me} 00000000 0" + (f" {cap}" if cap else ""))
-                assert head.startswith(b"RAA1 OK"), head
-                data = b""
-                for i in range(int(head.split()[3])):
-                    c = ask(s, udp, f"RAG1 {HASH} {i} {me}")
-                    parts = c.split(b" ", 3)[:3]
-                    start = sum(map(len, parts)) + 3
-                    data += c[start:start + int(parts[2])]
-            open(tmp + "/list", "wb").write(data)
-            with open(tmp + "/timeline", "w") as f:
-                for frame, addr, value in sorted(steps):
-                    f.write(f"{frame} {addr} {value}\n")
-                f.write(f"{max(s[0] for s in steps) + 60} end 0\n")
-            con = subprocess.run(["qemu-mipsel", os.path.join(work, "console"), tmp + "/list", SERIAL, str(udp), tmp + "/timeline"],
-                                 capture_output=True, text=True, timeout=120, env={**os.environ, **dict(env)})
-            time.sleep(4)               # the unlocks reach the server
-        finally:
-            p.send_signal(signal.SIGTERM); p.wait(10); ra.kill(); ra.wait()
-        got = {int(x.split()[1]) for x in open(tmp + "/ra.log") if x.startswith("UNLOCK")}
-        return data, got, open(tmp + "/log").read(), con.stdout + con.stderr
 
 
 WAIT = 240                              # frames until the client has the set and the first snapshot

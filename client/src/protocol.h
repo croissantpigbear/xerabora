@@ -6,7 +6,7 @@
 
     RAP1 <console-ip> <port>          discovery, sent from inside the game
     RAQ1 <hash> <serial> <ip> <port>  "do you know this image?", from the menu
-                                      [PS2] ours adds <crc> <kinds> <chains it follows>
+                                      [PS2] ours adds <crc> <kinds> <chains it follows> <1: operation nodes>
     RAG1 <hash> <index> <ip> <port>   "send chunk <index> of the watch list"
     RAD1 <hash> <index> <ip> <port>   "send chunk <index> of the game's set"
     RA15 ... <values>                 telemetry: one snapshot part per packet

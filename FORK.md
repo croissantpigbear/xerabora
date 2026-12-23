@@ -40,6 +40,10 @@ their first lines, with `[WII]` or `[new file]`.
   `RAQ1`; one that does not gets a list of 512 as ever. The list a console has stored
   may be the other kind, so a snapshot of the wrong size makes the client try that one
   (`console_refit()`);
+- it works out addresses from two memory values, by division, remainder, xor and any mask,
+  as operation nodes; the client writes them as it does for a Wii (`g_ops` in
+  `watchlist.c`). The console says so with a 1 at the very end of `RAQ1`. Inverted reads and
+  sums that are remembered come with it. Still not possible there: last frame's value;
 - a snapshot of more than three packets comes as what changed, every frame, instead of
   whole every second or third (`RA1D`: `snapshot.c`, `protocol/PROTOCOL.md`).
 
@@ -95,6 +99,9 @@ No console and no account needed; Python 3 and a built client:
     python3 wii/test/ps2_changes.py OPL_SOURCE [STOCK_XERABORA]
                                                 our OPL's own code as the console, under qemu-mipsel: up to
                                                 1280 chains, each achievement true for one frame, lost packets
+    python3 wii/test/ps2_ops.py OPL_SOURCE [SEED...]
+                                                the same console: random arithmetic in addresses, where the
+                                                console and rcheevos must agree 100 frames in a row
     python3 wii/test/page.py                    the page asking the Web API while a console wants answers
     make -C wii/agent host-test                 the agent's own code under qemu-ppc
     python3 wii/test/disc.py                    the loader saying which disc it starts

@@ -255,7 +255,7 @@ static void send_reply_both(sock_t sock, char *buf, size_t len, size_t cap,
    loop only while no worker runs. */
 static unsigned char g_serve[RA_SNAP_MAX_BYTES * 8];
 static int g_serve_len = 0;
-static int g_serve_nodes = 0;   /* [PS2] built for a console that follows this many chains */
+static int g_serve_level = 0;   /* [PS2] built for a console that can do this: PS2_LEVEL_... */
 static char g_serve_hash[33] = "";
 /* Length of the list alone; the patch tail is appended behind it on
    every request. g_serve_patches is the number of entries in the tail. */
@@ -393,7 +393,7 @@ static void ident_run(void *arg)
         snprintf(g_ident.reason, sizeof(g_ident.reason), "%s", watchlist_last_error());
     } else {
         g_serve_len = watchlist_serialize(g_serve, sizeof(g_serve), hash);
-        g_serve_nodes = watchlist_ps2_nodes();
+        g_serve_level = watchlist_ps2_level();
         g_serve_list_len = g_serve_len;
         g_serve_patches = 0;
         if (g_serve_len == 0) {
@@ -617,8 +617,8 @@ int console_serve(sock_t sock, const char *pkt, size_t len,
 
     if (strncmp(pkt, "RAQ1 ", 5) == 0) {
         unsigned int crc = 0, kinds = 0;
-        int nodes = 0;
-        int got = sscanf(pkt + 5, "%63s %31s %31s %d %x %x %d", hash, serial, ip, &port, &crc, &kinds, &nodes);
+        int nodes = 0, ops = 0;
+        int got = sscanf(pkt + 5, "%63s %31s %31s %d %x %x %d %d", hash, serial, ip, &port, &crc, &kinds, &nodes, &ops);
 
         if (got < 1 || !valid_hash(hash))
             return 1;
@@ -630,8 +630,9 @@ int console_serve(sock_t sock, const char *pkt, size_t len,
             /* A load is in flight; the caches are the worker's until it
                is collected. WAIT keeps the console asking. */
             n = snprintf(reply, sizeof(reply), "RAA1 WAIT");
-        } else if (watchlist_set_ps2_nodes(nodes),      /* [PS2] a list made for another console will not do */
-                   strcmp(g_serve_hash, hash) == 0 && g_serve_len > 0 && g_serve_nodes == watchlist_ps2_nodes()) {
+        } else if (watchlist_set_ps2_level(nodes < RA_NODE_MAX ? PS2_LEVEL_OLD : ops ? PS2_LEVEL_OPS : PS2_LEVEL_CHAINS),
+                   /* [PS2] a list made for another console will not do */
+                   strcmp(g_serve_hash, hash) == 0 && g_serve_len > 0 && g_serve_level == watchlist_ps2_level()) {
             int chunks;
             char title[64] = "";
             unsigned total = 0, unlocked = 0, unsupported = 0;
@@ -821,28 +822,34 @@ void console_send_whole(void)
 }
 
 /* [PS2] The console's snapshots are bytes long and fit no list here. It plays
-   from the list it stored, and that may be one for fewer chains (from before
-   the console followed more) or for more than the last console that asked.
-   Builds the list for the other number and keeps it if the size is right. */
+   from the list it stored, and that may be from before the console could do
+   more, or for more than the last console that asked could do. Builds the
+   other lists and keeps the one whose size is right. */
 int console_refit(rc_client_t *client, unsigned int bytes)
 {
-    int was = watchlist_ps2_nodes(), other = was == RA_NODE_MAX_OLD ? RA_NODE_MAX : RA_NODE_MAX_OLD, full;
+    int was = watchlist_ps2_level(), level, bad;
 
     if (g_ident.state != 0 || g_serve_len == 0)
         return 0;
-    full = watchlist_node_count();
-    watchlist_set_ps2_nodes(other);
-    if (!watchlist_build(client) || (unsigned int)watchlist_snapshot_bytes() != bytes) {
-        watchlist_set_ps2_nodes(was);
+    bad = watchlist_unreadable(NULL, NULL, 0);
+    for (level = PS2_LEVEL_OPS; level >= PS2_LEVEL_OLD; level--) {
+        if (level == was)
+            continue;
+        watchlist_set_ps2_level(level);
+        if (watchlist_build(client) && (unsigned int)watchlist_snapshot_bytes() == bytes)
+            break;
+    }
+    if (level < PS2_LEVEL_OLD) {
+        watchlist_set_ps2_level(was);
         watchlist_build(client);
         return 0;
     }
     g_serve_list_len = g_serve_len = watchlist_serialize(g_serve, sizeof(g_serve), g_serve_hash);
     g_serve_patches = 0;
-    g_serve_nodes = other;
-    if (watchlist_node_count() < full)
-        log_warn("the console has a list of %d pointer chains for this game, and there is one of %d. "
-                 "Run 'RA: check game support' again: more achievements can unlock", watchlist_node_count(), full);
+    g_serve_level = level;
+    if (watchlist_unreadable(NULL, NULL, 0) > bad)
+        log_warn("the console has an older list for this game. Run 'RA: check game support' again: "
+                 "more achievements can unlock (%d)", watchlist_unreadable(NULL, NULL, 0) - bad);
     return 1;
 }
 

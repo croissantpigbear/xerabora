@@ -61,7 +61,7 @@ see the same request twice and answers each one.
 
 ## Identify a game
 
-    console -> PC   RAQ1 <hash> <serial> <console-ip> <port> [<checksum> [<kinds> [<chains>]]]
+    console -> PC   RAQ1 <hash> <serial> <console-ip> <port> [<checksum> [<kinds> [<chains> [<ops>]]]]
     PC -> console   RAA1 OK <bytes> <chunks> [<achievements> <title>]
                     RAA1 WAIT
                     RAA1 NO
@@ -240,6 +240,8 @@ hold `base` waits for the next whole snapshot, which comes once a second, or ask
 
 `chains` in `RAQ1` is how many chain nodes the agent follows; without it the client
 sends a list of 512 at most, since an agent drops all nodes of a longer one.
+`ops` is 1 when the agent works out operation nodes: a list that has some starts its nodes
+with `RAN3` in place of `RAN2`. They are described in `ra_watch.h`, "Operation nodes".
 
 The other fields are counters the client shows in `/state` under `hw`
 and may be missing from another agent:
