@@ -65,6 +65,7 @@ that itself.
 | `GET /games` | | the images in the games folder, below |
 | `POST /games/launch` | `rel` | starts the image on the console |
 | `POST /games/dir` | `dir` | sets the games folder and saves it |
+| `POST /games/pick` | | opens the system's window to choose the folder, on the client's computer |
 | `POST /games/rescan` | | scans the folder again |
 
 `/games` answers:
@@ -74,6 +75,9 @@ that itself.
 | `dir` | the folder |
 | `scanning` | true while the client hashes new images |
 | `note` | a line for the page: how many images, how many of them have a RetroAchievements game |
+| `done`, `total` | how far the scan is; `total` is 0 while it counts |
+| `canpick`, `picking` | whether there is a window to choose the folder, and whether it is open |
+| `suggest` | the folder above, when the one set is OPL's `DVD` or `CD` and the other is beside it; else empty |
 | `ready` | true while the console sits in OPL's menu: a `RAM1` came in the last 6 s |
 | `waiting` | true from a launch until the console answers, 20 s at most |
 | `answer` | the last launch's outcome: the console's `RAL2` line, or `the console did not answer` |

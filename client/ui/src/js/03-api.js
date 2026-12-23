@@ -60,7 +60,7 @@ async function loadLocal() {
   }
   const l = S.local.value;
   /* Keeps the START buttons in step with the console: in the menu or not. */
-  localTimer = setTimeout(loadLocal, l && (l.scanning || l.waiting) ? 1500 : 3000);
+  localTimer = setTimeout(loadLocal, l && (l.scanning || l.waiting || l.picking) ? 1500 : 3000);
 }
 
 /* Starts an image on the console. A refusal shows over the list; the

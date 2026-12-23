@@ -94,6 +94,12 @@ function KeyBlock({ li }) {
   <//>`;
 }
 
+/* How far the scan of the games folder is. */
+function scanText(l) {
+  return l.total ? t('scanning: {done} of {total}. You can close this; it goes on from here the next time.', { done: l.done, total: l.total })
+    : t('scanning...');
+}
+
 /* The folder of disc images the console starts games from. */
 function GamesBlock() {
   const [msg, setMsg] = useState(['', true]);
@@ -111,20 +117,36 @@ function GamesBlock() {
     setBusy(false);
     loadLocal();
   };
+  /* The window opens on the computer the client runs on; loadLocal polls until it is closed. */
+  const pick = async () => {
+    setMsg(['', true]);
+    try {
+      const r = await postForm('/games/pick', {});
+      if (!r.ok) setMsg([t(r.error || 'failed'), false]);
+    } catch (err) { setMsg([t('could not reach the client'), false]); }
+    loadLocal();
+  };
+  const useDir = async dir => {
+    try { await postForm('/games/dir', { dir }); } catch (err) { /* the poll shows it */ }
+    loadLocal();
+  };
   const rescan = async () => {
     try { await postForm('/games/rescan', {}); } catch (err) { /* the poll shows it */ }
     loadLocal();
   };
 
   return html`<${Pane} title=${t('GAMES ON THIS PC')}>
-    <div class="note">${t('A folder of PS2 disc images (.iso). The console starts them over the network cable; LIBRARY, ON THIS PC lists them.')}</div>
+    <div class="note">${t('A folder of PS2 disc images: .iso, .zso or .cso, the one with DVD and CD in it. OPL shows your progress in these games, and LIBRARY, ON THIS PC lists them. The console can start the .iso ones from here over the network cable.')}</div>
     <form onSubmit=${save}>
       <label>${t('folder')}</label>
       <input class="f" name="dir" key=${l.dir || ''} defaultValue=${l.dir || ''} placeholder="D:\\PS2" autocomplete="off" />
+      ${l.canpick && html`<${Btn} onClick=${pick} disabled=${busy || l.picking}>${t(l.picking ? 'choose it in the window...' : 'CHOOSE FOLDER')}<//>`}
       <${Btn} type="submit" primary disabled=${busy}>${t('SAVE FOLDER')}<//>
       ${l.dir && html`<${Btn} onClick=${rescan} disabled=${busy || l.scanning}>${t('SCAN AGAIN')}<//>`}
     </form>
-    ${l.note && html`<div class="note">${l.scanning ? t('scanning...') : l.note}</div>`}
+    ${(l.scanning || l.note) && html`<div class="note">${l.scanning ? scanText(l) : l.note}</div>`}
+    ${l.suggest && html`<div class="note">${t('Only {dir} is in the list. There may be more games in {up}.', { dir: l.dir, up: l.suggest })}</div>
+      <${Btn} onClick=${() => useDir(l.suggest)}>${t('USE THAT FOLDER')}<//>`}
     <${Msg} text=${msg[0]} good=${msg[1]} />
   <//>`;
 }

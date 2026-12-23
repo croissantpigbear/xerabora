@@ -11,7 +11,7 @@
 /* The answer to "RAN1 <index>", into buf. Returns its length. Main thread. */
 size_t counts_answer(int index, char *buf, size_t size);
 
-/* The player unlocked something: the numbers are worked out anew the next time. */
+/* The player unlocked something, or more games are known: the numbers are worked out anew the next time. */
 void counts_expire(void);
 
 /* Whether the thread that asks the server is running. */

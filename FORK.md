@@ -52,6 +52,11 @@ that were checked or played before, and those in the folder of images set on the
 with `--games`, ZSO and CSO too (`image.c`; the client does not start those itself). It
 needs the Web API key.
 
+The games folder is made for a large library (`games.c`): the page says how far the scan
+is, a scan broken off goes on the next time, another folder keeps what both share, and
+choosing only OPL's `DVD` or `CD` gets a hint. A button opens the system's window to
+choose it (`platform_pick_folder()`; Mac, Windows, and Linux with zenity or kdialog).
+
 The page no longer holds up the console, whichever it is: its requests to the Web API are
 answered on a thread of their own, and connections that a browser opens and does not
 use are parked (`webui.c`, "What the page may not hold up"). Before, the page's request
@@ -109,6 +114,7 @@ No console and no account needed; Python 3 and a built client:
                                                 console and rcheevos must agree 100 frames in a row
     python3 wii/test/counts.py OPL_SOURCE       OPL's code that asks for "RA 12/76", with 700 games
     python3 wii/test/packed.py [ZSO_TOOL.PY]    ZSO and CSO images, whole and damaged; needs python's lz4
+    python3 wii/test/folder.py                  a games folder that takes a while to read
     python3 wii/test/page.py                    the page asking the Web API while a console wants answers
     make -C wii/agent host-test                 the agent's own code under qemu-ppc
     python3 wii/test/disc.py                    the loader saying which disc it starts

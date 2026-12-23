@@ -1115,6 +1115,15 @@ static int build_leaderboards(char *buf, size_t size, unsigned id)
    The password goes on to the RA server the way --user sent it. Nothing
    here is reachable off the machine. */
 
+static void set_games_dir(const char *dir)
+{
+    udpfs_set_root(dir);
+    games_set_dir(udpfs_root());
+    if (config_save_gamedir(udpfs_root()) != 0)
+        log_warn("could not save the games folder; it holds until exit");
+    log_info("games folder set from the page: %s", udpfs_root()[0] != '\0' ? udpfs_root() : "none");
+}
+
 static void urldecode(char *s)
 {
     char *o = s;
@@ -1335,12 +1344,14 @@ static int serve_settings(sock_t c, const char *req, const char *body, rc_client
 
         form_field(body, "dir", dir, sizeof(dir));
         dir[strcspn(dir, "\r\n")] = '\0';
-        udpfs_set_root(dir);
-        games_set_dir(udpfs_root());
-        if (config_save_gamedir(udpfs_root()) != 0)
-            log_warn("could not save the games folder; it holds until exit");
-        log_info("games folder set from the page: %s", udpfs_root()[0] != '\0' ? udpfs_root() : "none");
+        set_games_dir(dir);
         n = snprintf(out, sizeof(out), "{\"ok\":true}");
+        respond(c, "application/json; charset=utf-8", out, n);
+        return 1;
+    }
+
+    if (strncmp(req, "POST /games/pick", 16) == 0) {        /* [PS2] */
+        n = snprintf(out, sizeof(out), games_pick() ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"no window for that here; type the path\"}");
         respond(c, "application/json; charset=utf-8", out, n);
         return 1;
     }
@@ -1738,7 +1749,11 @@ static void serve_connection(sock_t c, struct sockaddr_in from, rc_client_t *cli
 
     if (strncmp(req, "GET /games", 10) == 0) {
         char *body = malloc(1024 * 1024);
+        char dir[512];
 
+        /* [PS2] The page asks for this all the while the window is open. */
+        if (games_pick_take(dir, sizeof(dir)))
+            set_games_dir(dir);
         if (body != NULL) {
             int len = games_json(body, 1024 * 1024);
 

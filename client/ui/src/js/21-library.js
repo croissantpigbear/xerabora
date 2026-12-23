@@ -94,11 +94,11 @@ function LocalGames() {
   const known = l.games.filter(g => g.id), other = l.games.filter(g => !g.id);
   const msg = S.launchMsg.value || l.answer;
   return html`<div>
-    <div class="note">${l.scanning ? t('scanning {dir}...', { dir: l.dir }) : l.dir}
+    <div class="note">${l.scanning ? l.dir + ' · ' + scanText(l) : l.dir}
       ${l.note && !l.scanning ? ' · ' + l.note : ''}</div>
     ${msg && html`<div class="msg ok">${msg}</div>`}
     <div class="grid">${known.map(g => html`<${LocalCard} key=${g.rel} g=${g} />`)}</div>
-    ${other.length > 0 && html`<h3 class="sub">${t('NOT ON RETROACHIEVEMENTS')}</h3>
+    ${other.length > 0 && !l.scanning && html`<h3 class="sub">${t('NOT ON RETROACHIEVEMENTS')}</h3>
       <div class="grid">${other.map(g => html`<${LocalCard} key=${g.rel} g=${g} />`)}</div>`}
     ${!l.games.length && !l.scanning && html`<${Empty}>${t('no disc images in this folder')}<//>`}
   </div>`;

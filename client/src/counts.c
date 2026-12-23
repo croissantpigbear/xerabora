@@ -43,6 +43,7 @@ struct row
 static struct row *g_rows;
 static int g_n;
 static time_t g_at;             /* when it was made; 0: none, or out of date */
+static volatile int g_changed;   /* counts_expire() since the thread began: what it makes is old too */
 static time_t g_failed_at;
 static const char *g_why = "";
 
@@ -147,7 +148,7 @@ static void collect(void)
         free(g_rows);
         g_rows = g_new;
         g_n = g_new_n;
-        g_at = time(NULL);
+        g_at = g_changed ? 0 : time(NULL);
         g_failed_at = 0;
         log_info("progress for the console's games list: %d games", g_n);
     } else {
@@ -164,6 +165,7 @@ static void start(void)
 {
     g_new = calloc(LIST_MAX, sizeof(*g_new));
     g_new_n = 0;
+    g_changed = 0;
     games_each(add, NULL);              /* these first: their id is known */
     console_each_game(add, NULL);
     g_state = 1;
@@ -176,8 +178,10 @@ static void start(void)
     }
 }
 
+/* From the folder scan's thread as well: two words, each written whole. */
 void counts_expire(void)
 {
+    g_changed = 1;
     g_at = 0;
 }
 

@@ -11,6 +11,11 @@
 void games_set_dir(const char *dir);
 const char *games_dir(void);
 
+/* [PS2] Opens the system's window to choose the folder; 0 when there is none
+   here. take gives the folder once, after the window has closed. */
+int games_pick(void);
+int games_pick_take(char *out, size_t size);
+
 /* Starts a new scan of the folder. */
 void games_rescan(void);
 

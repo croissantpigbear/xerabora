@@ -92,7 +92,7 @@ GUI_SRC := $(SRC) src/ui.c
 windows-gui: $(GUI_SRC) src/http_winhttp.c $(RC_SRC) $(HDRS)
 	$(WINCC) $(CFLAGS) -DXERABORA_GUI -I$(RAYLIB_WIN) -D_WIN32_WINNT=0x0601 -static \
 		-o xerabora.exe $(filter %.c,$^) $(RAYLIB_WIN)/libraylib.a \
-		-lws2_32 -lwinhttp -lwinmm -lshell32 -lgdi32 -lopengl32 -lm -lpthread
+		-lws2_32 -lwinhttp -lwinmm -lshell32 -lole32 -lgdi32 -lopengl32 -lm -lpthread
 
 linux-gui: $(GUI_SRC) src/http_curl.c $(RC_SRC) $(HDRS)
 	$(CC) $(CFLAGS) -DXERABORA_GUI -I$(RAYLIB_LIN) -o xerabora $(filter %.c,$^) \
@@ -111,7 +111,7 @@ xerabora_res.o: xerabora.rc xerabora.ico
 # program attaches to a terminal when started from one, and --console
 # opens a console on demand.
 xerabora.exe: $(SRC) src/http_winhttp.c $(RC_SRC) $(HDRS) xerabora_res.o
-	$(WINCC) $(CFLAGS) -D_WIN32_WINNT=0x0601 -static -mwindows -o $@ $(filter %.c,$^) xerabora_res.o -lws2_32 -lwinhttp -lwinmm -lshell32 -lm -lpthread
+	$(WINCC) $(CFLAGS) -D_WIN32_WINNT=0x0601 -static -mwindows -o $@ $(filter %.c,$^) xerabora_res.o -lws2_32 -lwinhttp -lwinmm -lshell32 -lole32 -lm -lpthread
 
 # ---- macOS --------------------------------------------------------------
 # Apple Silicon and Intel in one file: the SDK stubs carry both

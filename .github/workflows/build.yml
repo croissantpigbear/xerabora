@@ -81,6 +81,9 @@ jobs:
       - name: The page does not hold up the console
         run: python3 wii/test/page.py
 
+      - name: The games folder
+        run: python3 wii/test/folder.py
+
       - name: Check the binary runs on any x86-64 CPU
         working-directory: client
         run: |

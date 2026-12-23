@@ -19,6 +19,7 @@
 #include <sys/select.h>
 #include <sys/stat.h>
 #include <termios.h>
+#include <unistd.h>
 #include <time.h>
 #endif
 
@@ -623,5 +624,98 @@ int platform_list_dir(const char *path, platform_dir_fn fn, void *arg)
             fn(e->d_name, arg);
     closedir(d);
     return 1;
+}
+#endif
+
+/* ---- [PS2] Choosing a folder ---------------------------------------------- */
+
+#ifdef _WIN32
+int platform_can_pick_folder(void)
+{
+    return 1;
+}
+
+int platform_pick_folder(char *out, size_t size)
+{
+    BROWSEINFOW b;
+    LPITEMIDLIST id;
+    WCHAR path[MAX_PATH] = L"";
+    int ok = 0;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    memset(&b, 0, sizeof(b));
+    b.hwndOwner = GetForegroundWindow();    /* or it opens behind the browser */
+    b.lpszTitle = L"The folder with your PS2 games (the one with DVD and CD in it)";
+    b.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON;
+    id = SHBrowseForFolderW(&b);
+    if (id != NULL) {
+        ok = SHGetPathFromIDListW(id, path) && WideCharToMultiByte(CP_UTF8, 0, path, -1, out, (int)size, NULL, NULL) > 0;
+        CoTaskMemFree(id);
+    }
+    CoUninitialize();
+    return ok;
+}
+#elif defined(__ANDROID__)
+int platform_can_pick_folder(void)
+{
+    return 0;
+}
+
+int platform_pick_folder(char *out, size_t size)
+{
+    (void)out;
+    (void)size;
+    return 0;
+}
+#else
+#ifdef __APPLE__
+#define PICK_FOLDER "/usr/bin/osascript -e 'activate' -e 'POSIX path of (choose folder with prompt \"The folder with your PS2 games (the one with DVD and CD in it)\")' 2>/dev/null"
+#else
+#define PICK_FOLDER "if command -v zenity >/dev/null; then zenity --file-selection --directory --title='The folder with your PS2 games' 2>/dev/null; " \
+                    "else kdialog --getexistingdirectory . 2>/dev/null; fi"
+#endif
+
+int platform_can_pick_folder(void)
+{
+    static int can = -1;
+
+    if (can < 0) {
+#ifdef __APPLE__
+        can = 1;
+#else
+        can = getenv("XERABORA_TEST_PICK") != NULL ||       /* wii/test only */
+              ((getenv("DISPLAY") != NULL || getenv("WAYLAND_DISPLAY") != NULL) &&
+               system("command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1") == 0);
+#endif
+    }
+    return can;
+}
+
+int platform_pick_folder(char *out, size_t size)
+{
+    const char *test = getenv("XERABORA_TEST_PICK");
+    FILE *f;
+    size_t n = 0;
+    int fd;
+
+    /* The window can outlive the client, and would keep the client's sockets
+       with it: the next start would find its ports taken. */
+    for (fd = 3; fd < 256; fd++)
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    f = popen(test != NULL ? test : PICK_FOLDER, "r");
+    if (f == NULL)
+        return 0;
+    /* Not fgets: it would hold the stream while the window is open, and a
+       program that ends then waits for every stream. */
+    for (;;) {
+        ssize_t k = read(fileno(f), out + n, size - 1 - n);
+
+        if (k <= 0 || (n += (size_t)k) >= size - 1)
+            break;
+    }
+    out[n] = '\0';
+    pclose(f);
+    out[strcspn(out, "\r\n")] = '\0';
+    return out[0] != '\0';
 }
 #endif

@@ -2267,10 +2267,14 @@ const LANG = {
     "not on RetroAchievements": "нет в RetroAchievements",
     "NOT ON RETROACHIEVEMENTS": "НЕТ В RETROACHIEVEMENTS",
     "no games folder yet: set it in SETTINGS": "папка с играми не задана: укажите её в НАСТРОЙКАХ",
-    "scanning {dir}...": "сканирую {dir}...",
     "no disc images in this folder": "в этой папке нет образов дисков",
     "GAMES ON THIS PC": "ИГРЫ НА ЭТОМ ПК",
-    "A folder of PS2 disc images (.iso). The console starts them over the network cable; LIBRARY, ON THIS PC lists them.": "Папка с образами дисков PS2 (.iso). Консоль запускает их по сетевому кабелю; список — в БИБЛИОТЕКЕ, НА ЭТОМ ПК.",
+    "A folder of PS2 disc images: .iso, .zso or .cso, the one with DVD and CD in it. OPL shows your progress in these games, and LIBRARY, ON THIS PC lists them. The console can start the .iso ones from here over the network cable.": "Папка с образами дисков PS2: .iso, .zso или .cso, та, в которой лежат DVD и CD. OPL показывает ваш прогресс в этих играх, список — в БИБЛИОТЕКЕ, НА ЭТОМ ПК. Образы .iso консоль может запускать отсюда по сетевому кабелю.",
+    "CHOOSE FOLDER": "ВЫБРАТЬ ПАПКУ",
+    "choose it in the window...": "выберите в окне...",
+    "USE THAT FOLDER": "ВЗЯТЬ ЭТУ ПАПКУ",
+    "Only {dir} is in the list. There may be more games in {up}.": "В списке только {dir}. Возможно, ещё игры есть в {up}.",
+    "scanning: {done} of {total}. You can close this; it goes on from here the next time.": "сканирую: {done} из {total}. Можно закрыть: в следующий раз продолжу отсюда.",
     "folder": "папка",
     "SAVE FOLDER": "СОХРАНИТЬ ПАПКУ",
     "SCAN AGAIN": "ПРОСКАНИРОВАТЬ",
@@ -2779,7 +2783,7 @@ async function loadLocal() {
   }
   const l = S.local.value;
   /* Keeps the START buttons in step with the console: in the menu or not. */
-  localTimer = setTimeout(loadLocal, l && (l.scanning || l.waiting) ? 1500 : 3000);
+  localTimer = setTimeout(loadLocal, l && (l.scanning || l.waiting || l.picking) ? 1500 : 3000);
 }
 
 /* Starts an image on the console. A refusal shows over the list; the
@@ -3633,11 +3637,11 @@ function LocalGames() {
   const known = l.games.filter(g => g.id), other = l.games.filter(g => !g.id);
   const msg = S.launchMsg.value || l.answer;
   return html`<div>
-    <div class="note">${l.scanning ? t('scanning {dir}...', { dir: l.dir }) : l.dir}
+    <div class="note">${l.scanning ? l.dir + ' · ' + scanText(l) : l.dir}
       ${l.note && !l.scanning ? ' · ' + l.note : ''}</div>
     ${msg && html`<div class="msg ok">${msg}</div>`}
     <div class="grid">${known.map(g => html`<${LocalCard} key=${g.rel} g=${g} />`)}</div>
-    ${other.length > 0 && html`<h3 class="sub">${t('NOT ON RETROACHIEVEMENTS')}</h3>
+    ${other.length > 0 && !l.scanning && html`<h3 class="sub">${t('NOT ON RETROACHIEVEMENTS')}</h3>
       <div class="grid">${other.map(g => html`<${LocalCard} key=${g.rel} g=${g} />`)}</div>`}
     ${!l.games.length && !l.scanning && html`<${Empty}>${t('no disc images in this folder')}<//>`}
   </div>`;
@@ -3954,6 +3958,12 @@ function KeyBlock({ li }) {
   <//>`;
 }
 
+/* How far the scan of the games folder is. */
+function scanText(l) {
+  return l.total ? t('scanning: {done} of {total}. You can close this; it goes on from here the next time.', { done: l.done, total: l.total })
+    : t('scanning...');
+}
+
 /* The folder of disc images the console starts games from. */
 function GamesBlock() {
   const [msg, setMsg] = useState(['', true]);
@@ -3971,20 +3981,36 @@ function GamesBlock() {
     setBusy(false);
     loadLocal();
   };
+  /* The window opens on the computer the client runs on; loadLocal polls until it is closed. */
+  const pick = async () => {
+    setMsg(['', true]);
+    try {
+      const r = await postForm('/games/pick', {});
+      if (!r.ok) setMsg([t(r.error || 'failed'), false]);
+    } catch (err) { setMsg([t('could not reach the client'), false]); }
+    loadLocal();
+  };
+  const useDir = async dir => {
+    try { await postForm('/games/dir', { dir }); } catch (err) { /* the poll shows it */ }
+    loadLocal();
+  };
   const rescan = async () => {
     try { await postForm('/games/rescan', {}); } catch (err) { /* the poll shows it */ }
     loadLocal();
   };
 
   return html`<${Pane} title=${t('GAMES ON THIS PC')}>
-    <div class="note">${t('A folder of PS2 disc images (.iso). The console starts them over the network cable; LIBRARY, ON THIS PC lists them.')}</div>
+    <div class="note">${t('A folder of PS2 disc images: .iso, .zso or .cso, the one with DVD and CD in it. OPL shows your progress in these games, and LIBRARY, ON THIS PC lists them. The console can start the .iso ones from here over the network cable.')}</div>
     <form onSubmit=${save}>
       <label>${t('folder')}</label>
       <input class="f" name="dir" key=${l.dir || ''} defaultValue=${l.dir || ''} placeholder="D:\\PS2" autocomplete="off" />
+      ${l.canpick && html`<${Btn} onClick=${pick} disabled=${busy || l.picking}>${t(l.picking ? 'choose it in the window...' : 'CHOOSE FOLDER')}<//>`}
       <${Btn} type="submit" primary disabled=${busy}>${t('SAVE FOLDER')}<//>
       ${l.dir && html`<${Btn} onClick=${rescan} disabled=${busy || l.scanning}>${t('SCAN AGAIN')}<//>`}
     </form>
-    ${l.note && html`<div class="note">${l.scanning ? t('scanning...') : l.note}</div>`}
+    ${(l.scanning || l.note) && html`<div class="note">${l.scanning ? scanText(l) : l.note}</div>`}
+    ${l.suggest && html`<div class="note">${t('Only {dir} is in the list. There may be more games in {up}.', { dir: l.dir, up: l.suggest })}</div>
+      <${Btn} onClick=${() => useDir(l.suggest)}>${t('USE THAT FOLDER')}<//>`}
     <${Msg} text=${msg[0]} good=${msg[1]} />
   <//>`;
 }

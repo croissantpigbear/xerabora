@@ -87,6 +87,12 @@ void platform_thread_join(void);
    started. */
 int platform_thread_spawn(platform_thread_fn fn, void *arg);
 
+/* [PS2] The system's own window to choose a folder, over the page. pick waits until
+   the user is done: 1 with the path in out, 0 when closed without a choice. can
+   says whether there is such a window here at all. */
+int platform_can_pick_folder(void);
+int platform_pick_folder(char *out, size_t size);
+
 /* Files by UTF-8 path, so a folder with Cyrillic in its name opens on
    Windows too. platform_stat returns 1 when the path exists. The list
    calls fn once per entry name, without "." and "..". */

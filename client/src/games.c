@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "console.h"
+#include "counts.h"
 #include "http.h"
 #include "image.h"
 #include "log.h"
@@ -30,6 +31,7 @@
 #define SECTOR        2048
 #define CD_MAX_BYTES  (750ULL * 1024 * 1024)
 #define TITLE_BATCH   50
+#define SAVE_EVERY    5   /* seconds of a scan */
 #define LAUNCH_WAIT   20  /* seconds to wait for the menu's answer */
 #define MENU_AGO      6   /* a RAM1 this recent means the menu is up; it repeats every 2 s */
 
@@ -58,6 +60,13 @@ static volatile int g_scan_wanted;
 static volatile int g_scanning;
 static int g_thread_up;
 static char g_scan_note[160];
+/* [PS2] How far the scan is, of how many images; 0 while it still counts them. */
+static volatile int g_scan_done, g_scan_total;
+static char g_suggest[512];     /* the folder above, when this one leaves games out; under g_lock */
+
+/* [PS2] The window to choose the folder: 0 none, 1 open, 2 closed. */
+static volatile int g_pick;
+static char g_picked[512];
 
 /* Launch state, main thread only. */
 static char g_pending[256];      /* the RAL1 line waiting for the menu */
@@ -214,25 +223,43 @@ static int cache_path(char *out, size_t size)
     return 1;
 }
 
-static void cache_save(const struct game *list, int count)
+static void cache_rows(FILE *f, const struct game *list, int count, int left_over)
 {
-    char path[600];
-    FILE *f;
     int i;
 
-    if (!cache_path(path, sizeof(path)) || (f = platform_fopen(path, "w")) == NULL)
-        return;
-    fprintf(f, "%s\n", g_scan_dir);
     for (i = 0; i < count; i++) {
         const struct game *g = &list[i];
         char sz[24], mt[24];
 
+        if (left_over && g->seen)
+            continue;
         fprintf(f, "%s\t%s\t%s\t%s\t%s\t%u\t%d\t%u\t%s\t%s\n", g->rel, u64s(sz, g->size),
                 u64s(mt, g->mtime > 0 ? (unsigned long long)g->mtime : 0),
                 g->hash[0] != '\0' ? g->hash : "-", g->serial[0] != '\0' ? g->serial : "-", g->layer1, g->dvd,
                 g->game_id, g->title[0] != '\0' ? g->title : "-", g->icon[0] != '\0' ? g->icon : "-");
     }
-    fclose(f);
+}
+
+/* [PS2] old: during a scan, what the last one knew and this one has not come to
+   yet. Written beside the file and put in its place, so that a client closed
+   in the middle leaves one or the other. */
+static void cache_save(const struct game *list, int count, const struct game *old, int old_count)
+{
+    char path[600], tmp[608];
+    FILE *f;
+    int ok;
+
+    if (!cache_path(path, sizeof(path)))
+        return;
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if ((f = platform_fopen(tmp, "w")) == NULL)
+        return;
+    fprintf(f, "%s\n", g_scan_dir);
+    cache_rows(f, list, count, 0);
+    cache_rows(f, old, old_count, 1);
+    ok = ferror(f) == 0;
+    if (fclose(f) == 0 && ok)
+        platform_replace(tmp, path);
 }
 
 static void field(char **p, char *out, size_t size)
@@ -253,18 +280,29 @@ static void field(char **p, char *out, size_t size)
 }
 
 /* Loads the cache written for the same folder. */
+/* [PS2] The part of path below dir, NULL when it is not in there. */
+static const char *below(const char *path, const char *dir)
+{
+    size_t n = strlen(dir);
+
+    if (strncmp(path, dir, n) != 0 || (path[n] != '/' && path[n] != '\\'))
+        return NULL;
+    return path + n + 1;
+}
+
 static int cache_load(struct game *list, int max)
 {
-    char path[600], line[1400], num[32];
+    char path[600], line[1400], num[32], from[1400], full[1100];
     FILE *f;
     int n = 0;
 
     if (!cache_path(path, sizeof(path)) || (f = platform_fopen(path, "r")) == NULL)
         return 0;
-    if (fgets(line, sizeof(line), f) == NULL || (line[strcspn(line, "\r\n")] = '\0', strcmp(line, g_scan_dir) != 0)) {
+    if (fgets(from, sizeof(from), f) == NULL) {
         fclose(f);
         return 0;
     }
+    from[strcspn(from, "\r\n")] = '\0';
     while (n < max && fgets(line, sizeof(line), f) != NULL) {
         struct game *g = &list[n];
         char *p = line;
@@ -285,6 +323,17 @@ static int cache_load(struct game *list, int max)
         g->game_id = (unsigned)strtoul(num, NULL, 10);
         field(&p, g->title, sizeof(g->title));
         field(&p, g->icon, sizeof(g->icon));
+        /* [PS2] Another folder than last time: what both have in common need not
+           be read again, such as DVD's games when the folder above is set. */
+        if (strcmp(from, g_scan_dir) != 0) {
+            const char *rel;
+
+            if ((size_t)snprintf(full, sizeof(full), "%.500s/%s", from, g->rel) >= sizeof(full) ||
+                (rel = below(full, g_scan_dir)) == NULL || strlen(rel) >= sizeof(g->rel))
+                continue;
+            snprintf(g->rel, sizeof(g->rel), "%s", rel);
+            g->dvd = is_dvd(g->rel, g->dvd ? CD_MAX_BYTES + 1 : 0);
+        }
         if (g->rel[0] != '\0')
             n++;
     }
@@ -424,8 +473,10 @@ struct walk
 {
     struct game *list;
     int count, max;
-    const struct game *old;
+    struct game *old;
     int old_count;
+    int counting;           /* [PS2] only how many there are */
+    time_t *saved_at;       /* [PS2] when the cache was written last */
     char rel[512];
     int depth;
 };
@@ -486,11 +537,20 @@ static void walk_entry(const char *name, void *arg)
     if (!has_iso_ext(name))
         return;
 
+    if (w->counting) {      /* [PS2] */
+        w->count++;
+        return;
+    }
+    g_scan_done++;
+    if (getenv("XERABORA_TEST_SCAN_MS") != NULL)        /* a slow disk, for wii/test only */
+        platform_sleep_ms((unsigned)atoi(getenv("XERABORA_TEST_SCAN_MS")));
+
     g = &w->list[w->count];
     for (i = 0; i < w->old_count; i++) {
         if (strcmp(w->old[i].rel, rel) == 0 && w->old[i].size == size && w->old[i].mtime == mtime) {
             *g = w->old[i];
             g->seen = 1;
+            w->old[i].seen = 1;
             w->count++;
             return;
         }
@@ -510,6 +570,13 @@ static void walk_entry(const char *name, void *arg)
         g->hash[0] = '\0';
     log_info("games: %s, %s, hash %s", rel, g->serial, g->hash[0] != '\0' ? g->hash : "none");
     w->count++;
+
+    /* [PS2] Every few seconds, so that a scan that is broken off goes on from
+       there the next time. */
+    if (time(NULL) - *w->saved_at >= SAVE_EVERY) {
+        cache_save(w->list, w->count, w->old, w->old_count);
+        *w->saved_at = time(NULL);
+    }
 }
 
 static void walk_dir(struct walk *w)
@@ -541,12 +608,42 @@ static void publish(struct game *list, int count)
     free(old);
 }
 
+/* [PS2] OPL keeps games in DVD and CD side by side, and it is easy to choose one
+   of them. Then the folder above is named, if the other is there. */
+static void look_around(void)
+{
+    const char *slash = strrchr(g_scan_dir, '/'), *back = strrchr(g_scan_dir, '\\'), *name, *other = NULL;
+    char up[512] = "", path[600];
+    int is_dir = 0;
+    unsigned long long size;
+    long long mtime;
+
+    if (back != NULL && (slash == NULL || back > slash))
+        slash = back;
+    if (slash != NULL && slash != g_scan_dir) {
+        name = slash + 1;
+        if (strcmp(name, "DVD") == 0) other = "CD";
+        else if (strcmp(name, "CD") == 0) other = "DVD";
+        else if (strcmp(name, "dvd") == 0) other = "cd";
+        else if (strcmp(name, "cd") == 0) other = "dvd";
+        snprintf(up, sizeof(up), "%.*s", (int)(slash - g_scan_dir), g_scan_dir);
+    }
+    if (other != NULL)
+        snprintf(path, sizeof(path), "%s/%s", up, other);
+    if (other == NULL || !platform_stat(path, &is_dir, &size, &mtime) || !is_dir)
+        up[0] = '\0';
+    platform_lock(&g_lock);
+    snprintf(g_suggest, sizeof(g_suggest), "%s", up);
+    platform_unlock(&g_lock);
+}
+
 static void scan_once(void)
 {
     struct game *list = calloc(MAX_GAMES, sizeof(struct game));
     struct game *old = calloc(MAX_GAMES, sizeof(struct game));
     struct hash_row *hashes = NULL;
-    struct walk w;
+    struct walk w, all;
+    time_t saved_at = time(NULL);
     int nhash, i, matched = 0;
 
     if (list == NULL || old == NULL) {
@@ -558,6 +655,7 @@ static void scan_once(void)
     w.list = list;
     w.max = MAX_GAMES;
     w.old = old;
+    w.saved_at = &saved_at;
     w.old_count = cache_load(old, MAX_GAMES);
     if (w.old_count > 0 && g_count == 0) {
         /* The list from the last run shows while the folder is walked. */
@@ -568,7 +666,14 @@ static void scan_once(void)
             publish(shown, w.old_count);
         }
     }
+    look_around();
+    memset(&all, 0, sizeof(all));
+    all.counting = 1;
+    all.max = MAX_GAMES;
+    walk_dir(&all);
+    g_scan_total = all.count;
     walk_dir(&w);
+    cache_save(list, w.count, NULL, 0); /* the server may take its time */
     free(old);
 
     nhash = fetch_hashes(&hashes);
@@ -597,11 +702,12 @@ static void scan_once(void)
             matched++;
 
     qsort(list, (size_t)w.count, sizeof(*list), game_cmp);
-    cache_save(list, w.count);
+    cache_save(list, w.count, NULL, 0);
     snprintf(g_scan_note, sizeof(g_scan_note), "%d images, %d found on RetroAchievements%s", w.count, matched,
              nhash == 0 ? "; the server was not reached" : "");
     log_info("games: %s in %s", g_scan_note, g_scan_dir);
     publish(list, w.count);
+    counts_expire();            /* [PS2] the console's list has more to show now */
 }
 
 static void scan_thread(void *arg)
@@ -613,6 +719,8 @@ static void scan_thread(void *arg)
             continue;
         }
         g_scan_wanted = 0;
+        g_scan_done = 0;
+        g_scan_total = 0;
         g_scanning = 1;
         platform_lock(&g_lock);
         snprintf(g_scan_dir, sizeof(g_scan_dir), "%s", g_dir);
@@ -623,6 +731,39 @@ static void scan_thread(void *arg)
             publish(NULL, 0);
         g_scanning = 0;
     }
+}
+
+/* ---- [PS2] Choosing the folder ---------------------------------------------- */
+
+static void pick_thread(void *arg)
+{
+    (void)arg;
+    if (!platform_pick_folder(g_picked, sizeof(g_picked)))
+        g_picked[0] = '\0';
+    g_pick = 2;
+}
+
+int games_pick(void)
+{
+    if (g_pick != 0)
+        return 1;               /* it is open already */
+    if (!platform_can_pick_folder())
+        return 0;
+    g_pick = 1;
+    if (platform_thread_spawn(pick_thread, NULL) != 0) {
+        g_pick = 0;
+        return 0;
+    }
+    return 1;
+}
+
+int games_pick_take(char *out, size_t size)
+{
+    if (g_pick != 2)
+        return 0;
+    snprintf(out, size, "%s", g_picked);
+    g_pick = 0;
+    return out[0] != '\0';
 }
 
 /* ---- Public ---------------------------------------------------------------- */
@@ -739,6 +880,11 @@ int games_json(char *out, size_t size)
     p = json_str(p, end, g_dir);
     p += snprintf(p, (size_t)(end - p), ",\"scanning\":%s,\"note\":", g_scanning || g_scan_wanted ? "true" : "false");
     p = json_str(p, end, g_scan_note);
+    p += snprintf(p, (size_t)(end - p), ",\"done\":%d,\"total\":%d,\"canpick\":%s,\"picking\":%s,\"suggest\":", g_scan_done, g_scan_total,
+                  platform_can_pick_folder() ? "true" : "false", g_pick != 0 ? "true" : "false");   /* [PS2] */
+    platform_lock(&g_lock);
+    p = json_str(p, end, g_suggest);
+    platform_unlock(&g_lock);
     p += snprintf(p, (size_t)(end - p), ",\"answer\":");
     p = json_str(p, end, g_answer);
     p += snprintf(p, (size_t)(end - p), ",\"waiting\":%s,\"ready\":%s,\"games\":[", g_pending[0] != '\0' ? "true" : "false",
