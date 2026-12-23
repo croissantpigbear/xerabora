@@ -104,7 +104,7 @@ int watchlist_unreadable(unsigned *ids, const char **why, int max);
 int watchlist_ps2_gained(void);
 
 /* [PS2] What the console can do, for the next build. It says so in "RAQ1". */
-#define PS2_LEVEL_OLD    0      /* RA_NODE_MAX_OLD chains: hacan's OPL, or ours before 22.12.2026 */
+#define PS2_LEVEL_OLD    0      /* RA_NODE_MAX_OLD chains: hacan359's OPL, or ours before 22.12.2026 */
 #define PS2_LEVEL_CHAINS 1      /* RA_NODE_MAX of them */
 #define PS2_LEVEL_OPS    2      /* and operation nodes: two memory values combined, divided... */
 void watchlist_set_ps2_level(int level);

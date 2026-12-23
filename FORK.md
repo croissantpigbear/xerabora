@@ -1,12 +1,13 @@
 # What this fork changes
 
 An unofficial fork of [xeRAbora](https://github.com/hacan359/xerabora) by
-hacan359, from 2.8.0 (`407b8e7`). It adds one thing: **the Wii as a second
-console**. The client, its page, the PS2 and everything else are hacan359's
-work, and the licences are unchanged.
+hacan359, from 2.8.0 (`407b8e7`). It adds **the Wii as a second console**, and
+more for the PS2 with **our OPL fork**: longer sets, "RA 12/76" in OPL's list, and
+a games folder for a large library. The client, its page and everything else are
+hacan359's work, and the licences are unchanged.
 
-The PS2 works as before, in the same program at the same time: it keeps
-port 18194 and the Wii has 46464.
+With hacan359's own OPL the PS2 works as before. Both consoles are served by the
+same program at the same time: the PS2 keeps port 18194 and the Wii has 46464.
 
 ## Finding the changes
 
@@ -29,6 +30,8 @@ their first lines, with `[WII]` or `[new file]`.
 | `client/src/platform.c`, `.h` | `platform_wait_readable3()` | waits on the PS2's, the page's and the Wii's socket |
 | `client/src/ra.c`, `raweb.c` | `XERABORA_TEST_HOST`, `XERABORA_TEST_WEB` | the tests run against a stand-in server |
 | `client/src/version.h` | `-wii` after the version | so the page, the log and RetroAchievements' server can tell this fork |
+| `client/src/console.c`, `.h`, `snapshot.c`, `protocol.h`, `protocol/ra_watch.h` | what our OPL can do and says: `RAQ1`'s last two numbers, `RAN1`, `RA1D`, `RAF1` | the PS2 part below |
+| `client/src/games.c`, `.h`, `webui.c`, `.h`, `platform.c`, `udpfs.c`, `21-library.js`, `24-settings.js` | the games folder, and requests that no longer hold up the console | the PS2 part below |
 | `client/Makefile` | the new sources; `make wii-data` | Android reads the list of sources from here |
 | `client/ui/src/js/24-settings.js` (and the page made from it) | ABOUT asks for this fork's newest release and links to it | hacan359's newest would be offered as an update, and has no Wii |
 | `.github/workflows/build.yml` | tests the Wii's side; builds and releases the client only | the OPL fork is hacan359's |
@@ -53,7 +56,8 @@ with `--games`, ZSO and CSO too (`image.c`; the client does not start those itse
 needs the Web API key.
 
 The games folder is made for a large library (`games.c`): the page says how far the scan
-is, a scan broken off goes on the next time, another folder keeps what both share, and
+is, a scan broken off goes on the next time, a drive that is not connected leaves the
+list as it was, another folder keeps what both share, and
 choosing only OPL's `DVD` or `CD` gets a hint. A button opens the system's window to
 choose it (`platform_pick_folder()`; Mac, Windows, and Linux with zenity or kdialog).
 
@@ -80,6 +84,8 @@ were refused are followed; and lookups use a hash table.
 
 | file | what it is |
 |---|---|
+| `client/src/counts.c`, `.h` | "RA 12/76" for OPL's games list |
+| `client/src/image.c`, `.h` | reads ZSO and CSO images, for their hash |
 | `client/src/wii.c`, `.h` | the Wii's protocol: sends the agent and the list, takes snapshots, finds the game's `IOS_IoctlvAsync`, answers the loader |
 | `client/src/wii_data.c`, `.h` | the agent, built in (from `client/tools/embed-wii.py`) |
 | `client/src/wiihash.c`, `.h` | hashes of Wii disc images (ISO, WBFS), `--wii-hash`, `--wii-survey` |
@@ -124,7 +130,10 @@ A stock client needs `XERABORA_TEST_HOST` for the second: the line is in
 `client/src/ra.c`.
 
 The games played on a real Wii are in [docs/WII-GAMES.md](docs/WII-GAMES.md).
-A PS2 has not been tried with this fork yet, only the comparison above.
+On a real PS2, with our OPL and games from a UDPFS server: Tony Hawk's Underground (1329
+chains) and Darkwatch (operation nodes) for minutes on end with no snapshot lost and
+achievements unlocked, and the numbers in OPL's list for a library of 1245 games. Not
+tried there yet: this client with hacan359's OPL, and the window to choose a folder on Windows.
 
 ## Known limits
 

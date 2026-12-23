@@ -1115,6 +1115,7 @@ static int build_leaderboards(char *buf, size_t size, unsigned id)
    The password goes on to the RA server the way --user sent it. Nothing
    here is reachable off the machine. */
 
+/* [PS2] For a folder typed in and for one chosen in the window. */
 static void set_games_dir(const char *dir)
 {
     udpfs_set_root(dir);

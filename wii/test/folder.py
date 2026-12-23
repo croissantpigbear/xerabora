@@ -98,6 +98,13 @@ try:
         os.remove(ps2 + "/CD/Disc 03.iso"); post("/games/rescan"); time.sleep(0.5)
         g = until(lambda g: not g["scanning"] and "111" in g["note"])
         check("one that is gone goes", len(g["games"]) == 111)
+    os.rename(ps2, ps2 + " away")                # its drive is not connected
+    with Client() as c:
+        g = until(lambda g: "not there" in g["note"])
+        check("the folder is not there: the list stays", len(g["games"]) == 111 and not g["scanning"], g["note"])
+        os.rename(ps2 + " away", ps2); post("/games/rescan"); time.sleep(0.5)
+        g = until(lambda g: not g["scanning"] and "111" in g["note"])
+        check(f"back again: nothing is read again: {c.read()}", c.read() == 0 and len(g["games"]) == 111)
     pick = lambda what: {"XERABORA_TEST_PICK": f"sleep 1; {what}"}      # noqa: E731
     with Client(**pick(f"echo '{ps2}/CD/'")) as c:
         r = post("/games/pick"); g = get()

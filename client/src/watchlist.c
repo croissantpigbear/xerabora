@@ -2132,9 +2132,9 @@ uint32_t watchlist_read_memory(uint32_t address, uint8_t *buffer, uint32_t num_b
     return 0;
 }
 
-/* ---- [WII] For --wii-survey and the log ------------------------------ */
+/* ---- [PS2] What the console can do ------------------------------------- */
 
-/* [PS2] Our OPL follows RA_NODE_MAX chains, an older one or hacan's
+/* [PS2] Our OPL follows RA_NODE_MAX chains, an older one or hacan359's
    RA_NODE_MAX_OLD, and drops all of them when the list has more; operation
    nodes likewise. So the list is built for the console that asks: console.c. */
 void watchlist_set_ps2_level(int level)
@@ -2152,6 +2152,8 @@ int watchlist_ps2_gained(void)
 {
     return g_ps2_gained;
 }
+
+/* ---- [WII] For --wii-survey and the log ------------------------------ */
 
 int watchlist_unreadable(unsigned *ids, const char **why, int max)
 {

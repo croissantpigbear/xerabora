@@ -279,7 +279,6 @@ static void field(char **p, char *out, size_t size)
     *p = *e == '\t' ? e + 1 : e;
 }
 
-/* Loads the cache written for the same folder. */
 /* [PS2] The part of path below dir, NULL when it is not in there. */
 static const char *below(const char *path, const char *dir)
 {
@@ -290,6 +289,7 @@ static const char *below(const char *path, const char *dir)
     return path + n + 1;
 }
 
+/* Loads the cache written for the same folder; [PS2] or for another one, what both have. */
 static int cache_load(struct game *list, int max)
 {
     char path[600], line[1400], num[32], from[1400], full[1100];
@@ -637,6 +637,27 @@ static void look_around(void)
     platform_unlock(&g_lock);
 }
 
+/* [PS2] Whether the folder is there: its drive may be off, or pulled out. */
+static int folder_there(void)
+{
+    int is_dir = 0;
+    unsigned long long size;
+    long long mtime;
+
+    return platform_stat(g_scan_dir, &is_dir, &size, &mtime) && is_dir;
+}
+
+/* [PS2] A scan of a folder that is not there would find nothing, and saving that
+   would mean reading a whole library again when the drive is back. The list
+   stays as the last scan left it, so OPL still gets its numbers. Takes old. */
+static void folder_gone(struct game *old, int old_count)
+{
+    snprintf(g_scan_note, sizeof(g_scan_note), "the folder is not there now; is its drive connected? Then press SCAN AGAIN");
+    log_warn("games: %s is not there; the list stays as it was", g_scan_dir);
+    publish(old, old_count);
+    counts_expire();
+}
+
 static void scan_once(void)
 {
     struct game *list = calloc(MAX_GAMES, sizeof(struct game));
@@ -667,12 +688,23 @@ static void scan_once(void)
         }
     }
     look_around();
+    if (!folder_there()) {
+        free(list);
+        folder_gone(old, w.old_count);
+        return;
+    }
     memset(&all, 0, sizeof(all));
     all.counting = 1;
     all.max = MAX_GAMES;
     walk_dir(&all);
     g_scan_total = all.count;
     walk_dir(&w);
+    if (!folder_there()) {              /* pulled out meanwhile: keep what is known */
+        cache_save(list, w.count, old, w.old_count);
+        free(list);
+        folder_gone(old, w.old_count);
+        return;
+    }
     cache_save(list, w.count, NULL, 0); /* the server may take its time */
     free(old);
 
