@@ -243,8 +243,15 @@ jobs:
 
   release:
     name: Release
-    if: startsWith(github.ref, 'refs/tags/v')
     # [WII] Without opl and client-android: only the client is released here.
+    # And without waiting for ever on a Mac: GitHub sometimes has none free, and
+    # the job is dropped. Then the others go out, and xerabora-macos.zip, built
+    # with "make macos" on a Mac, is added to the release by hand.
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.client-linux.result == 'success' &&
+      needs.client-linux-arm64.result == 'success' &&
+      needs.client-windows.result == 'success'
     needs: [client-linux, client-linux-arm64, client-windows, client-macos]
     runs-on: ubuntu-latest
     permissions:
@@ -262,9 +269,11 @@ jobs:
           cp dist/xerabora-linux-x86_64/xerabora out/xerabora-linux-x86_64
           cp dist/xerabora-linux-aarch64/xerabora out/xerabora-linux-aarch64
           # [WII] Zipped, so that it can still be run after a download.
-          cp dist/xerabora-macos/xerabora-macos xerabora
-          chmod +x xerabora
-          zip -q out/xerabora-macos.zip xerabora
+          if [ -f dist/xerabora-macos/xerabora-macos ]; then
+            cp dist/xerabora-macos/xerabora-macos xerabora
+            chmod +x xerabora
+            zip -q out/xerabora-macos.zip xerabora
+          fi
           cd out && sha256sum * > SHA256SUMS
 
       # [WII] The release is written on GitHub's page, which makes the tag that
