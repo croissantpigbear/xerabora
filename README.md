@@ -1,17 +1,18 @@
 > [!IMPORTANT]
-> **This is an unofficial fork that adds the Wii, and more for the PS2 with our
-> OPL. A work in progress.**
+> **This is an unofficial fork that adds the Wii, and brings that work to the
+> PS2 as well. A work in progress.**
 > Ten games have been played on a real Wii so far, with achievements unlocked
 > in nine: [the list](docs/WII-GAMES.md). Softcore only, and expect rough edges.
 >
 > - [How to use it with a Wii](docs/WII.md)
+> - [What is new for the PS2](docs/PS2.md): more achievements can unlock, and OPL's
+>   games list shows an achievement count
 > - [Downloads](https://github.com/croissantpigbear/xerabora/releases)
 > - [What is different, and why](FORK.md)
 >
 > For the PS2, use this one with
-> [our OPL-RA with UDPFS](https://github.com/croissantpigbear/open-ps2-loader/tree/udpfs):
-> together they follow longer sets, and OPL's list shows "RA 12/76". With
-> hacan359's OPL, use [his xeRAbora](https://github.com/hacan359/xerabora). Report
+> [this OPL-RA with UDPFS](https://github.com/croissantpigbear/open-ps2-loader/tree/udpfs);
+> the two belong together. With hacan359's OPL, use [his xeRAbora](https://github.com/hacan359/xerabora). Report
 > problems with this fork here, not there. Everything below is xeRAbora's README.
 
 <p align="center">

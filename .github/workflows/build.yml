@@ -19,7 +19,7 @@ env:
 jobs:
   opl:
     name: OPL fork (${{ matrix.variant }})
-    # [WII] Not in this fork: the PS2's side is hacan359's, unchanged.
+    # [WII] Not in this fork: its OPL is built in croissantpigbear/open-ps2-loader.
     if: github.repository == 'hacan359/xerabora'
     runs-on: ubuntu-latest
     container: ghcr.io/ps2homebrew/ps2homebrew:main

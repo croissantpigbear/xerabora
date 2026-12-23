@@ -2,8 +2,10 @@
 
 An unofficial fork of [xeRAbora](https://github.com/hacan359/xerabora) by
 hacan359, from 2.8.0 (`407b8e7`). It adds **the Wii as a second console**, and
-more for the PS2 with **our OPL fork**: longer sets, "RA 12/76" in OPL's list, and
-a games folder for a large library. The client, its page and everything else are
+applies much of that work to the PS2, together with
+[an OPL fork](https://github.com/croissantpigbear/open-ps2-loader/tree/udpfs) (called
+`opl-ra-udpfs` here): longer sets, sending only what changed, an achievement count in
+OPL's list, and a games folder for a large library. The client, its page and everything else are
 hacan359's work, and the licences are unchanged.
 
 With hacan359's own OPL the PS2 works as before. Both consoles are served by the
@@ -30,14 +32,14 @@ their first lines, with `[WII]` or `[new file]`.
 | `client/src/platform.c`, `.h` | `platform_wait_readable3()` | waits on the PS2's, the page's and the Wii's socket |
 | `client/src/ra.c`, `raweb.c` | `XERABORA_TEST_HOST`, `XERABORA_TEST_WEB` | the tests run against a stand-in server |
 | `client/src/version.h` | `-wii` after the version | so the page, the log and RetroAchievements' server can tell this fork |
-| `client/src/console.c`, `.h`, `snapshot.c`, `protocol.h`, `protocol/ra_watch.h` | what our OPL can do and says: `RAQ1`'s last two numbers, `RAN1`, `RA1D`, `RAF1` | the PS2 part below |
+| `client/src/console.c`, `.h`, `snapshot.c`, `protocol.h`, `protocol/ra_watch.h` | what the OPL fork can do and says: `RAQ1`'s last two numbers, `RAN1`, `RA1D`, `RAF1` | the PS2 part below |
 | `client/src/games.c`, `.h`, `webui.c`, `.h`, `platform.c`, `udpfs.c`, `21-library.js`, `24-settings.js` | the games folder, and requests that no longer hold up the console | the PS2 part below |
 | `client/Makefile` | the new sources; `make wii-data` | Android reads the list of sources from here |
 | `client/ui/src/js/24-settings.js` (and the page made from it) | ABOUT asks for this fork's newest release and links to it | hacan359's newest would be offered as an update, and has no Wii |
 | `.github/workflows/build.yml` | tests the Wii's side; builds and releases the client only | the OPL fork is hacan359's |
-| `.gitignore`, `README.md`, `docs/DEVELOPMENT.md`, `protocol/PROTOCOL.md` | the agent's build output, notices and links | |
+| `.gitignore`, `README.md`, `docs/DEVELOPMENT.md`, `docs/API.md`, `protocol/PROTOCOL.md` | the agent's build output, notices and links | |
 
-**For the PS2** (`[PS2]` in the code), with our OPL fork (`opl-ra-udpfs`):
+**For the PS2** (`[PS2]` in the code), with the OPL fork. Operation nodes, changes only and the count were made for the Wii first:
 
 - it follows 1440 pointer chains instead of 512. The console says how many at the end of
   `RAQ1`; one that does not gets a list of 512 as ever. The list a console has stored
@@ -50,7 +52,7 @@ their first lines, with `[WII]` or `[new file]`.
 - a snapshot of more than three packets comes as what changed, every frame, instead of
   whole every second or third (`RA1D`: `snapshot.c`, `protocol/PROTOCOL.md`).
 
-OPL's games list can show "RA 12/76" (`counts.c`, asked for with `RAN1`): for the games
+OPL's games list can show an achievement count (`counts.c`, asked for with `RAN1`): for the games
 that were checked or played before, and those in the folder of images set on the page or
 with `--games`, ZSO and CSO too (`image.c`; the client does not start those itself). It
 needs the Web API key.
@@ -84,7 +86,7 @@ were refused are followed; and lookups use a hash table.
 
 | file | what it is |
 |---|---|
-| `client/src/counts.c`, `.h` | "RA 12/76" for OPL's games list |
+| `client/src/counts.c`, `.h` | the achievement count for OPL's games list |
 | `client/src/image.c`, `.h` | reads ZSO and CSO images, for their hash |
 | `client/src/wii.c`, `.h` | the Wii's protocol: sends the agent and the list, takes snapshots, finds the game's `IOS_IoctlvAsync`, answers the loader |
 | `client/src/wii_data.c`, `.h` | the agent, built in (from `client/tools/embed-wii.py`) |
@@ -96,6 +98,7 @@ were refused are followed; and lookups use a hash table.
 | `wii/test` | the tests |
 | `protocol/WII.md` | the Wii's protocol |
 | `docs/WII.md` | how to use it |
+| `docs/PS2.md` | what is new for the PS2, and how to use it |
 | `docs/WII-GAMES.md` | the games tried so far, and those not |
 
 The loader's half is in USB Loader GX RA, a fork of USB Loader GX. It
@@ -113,12 +116,12 @@ No console and no account needed; Python 3 and a built client:
                                                 must give the console the same watch list, byte for byte
     python3 wii/test/ps2_full.py [STOCK_XERABORA] a stand-in PS2, and sets with too many chains
     python3 wii/test/ps2_changes.py OPL_SOURCE [STOCK_XERABORA]
-                                                our OPL's own code as the console, under qemu-mipsel: up to
+                                                the OPL fork's own code as the console, under qemu-mipsel: up to
                                                 1280 chains, each achievement true for one frame, lost packets
     python3 wii/test/ps2_ops.py OPL_SOURCE [SEED...]
                                                 the same console: random arithmetic in addresses, where the
                                                 console and rcheevos must agree 100 frames in a row
-    python3 wii/test/counts.py OPL_SOURCE       OPL's code that asks for "RA 12/76", with 700 games
+    python3 wii/test/counts.py OPL_SOURCE       OPL's code that asks for the achievement count, with 700 games
     python3 wii/test/packed.py [ZSO_TOOL.PY]    ZSO and CSO images, whole and damaged; needs python's lz4
     python3 wii/test/folder.py                  a games folder that takes a while to read
     python3 wii/test/page.py                    the page asking the Web API while a console wants answers
@@ -130,7 +133,7 @@ A stock client needs `XERABORA_TEST_HOST` for the second: the line is in
 `client/src/ra.c`.
 
 The games played on a real Wii are in [docs/WII-GAMES.md](docs/WII-GAMES.md).
-On a real PS2, with our OPL and games from a UDPFS server: Tony Hawk's Underground (1329
+On a real PS2, with the OPL fork and games from a UDPFS server: Tony Hawk's Underground (1329
 chains) and Darkwatch (operation nodes) for minutes on end with no snapshot lost and
 achievements unlocked, and the numbers in OPL's list for a library of 1245 games. Not
 tried there yet: this client with hacan359's OPL, and the window to choose a folder on Windows.
