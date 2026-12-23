@@ -247,7 +247,7 @@ struct ra_patch_file
     unsigned int count; /* low 16 bits: entries that follow; high 16: a bit per kind they came from */
 };
 
-#define RA_PATCH_FILE_COUNT(c) ((c) & 0xFFFF)
+#define RA_PATCH_FILE_COUNT(c) ((c)&0xFFFF)
 #define RA_PATCH_FILE_KINDS(c) ((c) >> 16)
 
 struct ra_patch
@@ -265,15 +265,15 @@ struct ra_patch
 #define RA_PATCH_EXT  0x04000000 /* a condition can skip this entry */
 
 #define RA_PATCH_OP(w)                 ((w) >> 28)
-#define RA_PATCH_ADDR(w)               ((w) & 0x01FFFFFF)
-#define RA_PATCH_PACK(op, flags, addr) (((unsigned int)(op) << 28) | (flags) | ((addr) & 0x01FFFFFF))
+#define RA_PATCH_ADDR(w)               ((w)&0x01FFFFFF)
+#define RA_PATCH_PACK(op, flags, addr) (((unsigned int)(op) << 28) | (flags) | ((addr)&0x01FFFFFF))
 
 /* A condition's value: entries to skip when it fails (0 means 1), the
    comparison, the width and the 16 bits to compare with. */
 #define RA_PATCH_COND_SKIP(v) ((v) >> 24)
 #define RA_PATCH_COND_KIND(v) (((v) >> 20) & 15)
 #define RA_PATCH_COND_8BIT(v) (((v) >> 16) & 1)
-#define RA_PATCH_COND_VAL(v)  ((v) & 0xFFFF)
+#define RA_PATCH_COND_VAL(v)  ((v)&0xFFFF)
 
 #define RA_PATCH_EQ   0 /* holds when memory == value */
 #define RA_PATCH_NE   1
